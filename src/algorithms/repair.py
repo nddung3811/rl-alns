@@ -1,0 +1,338 @@
+import math
+import random
+
+
+def insertion_cost(solution, dataset, evaluate, node, route_idx, pos):
+    temp = solution.copy()
+
+    if route_idx >= len(temp.routes):
+        return math.inf
+
+    temp.routes[route_idx].insert(pos, node)
+
+    evaluate(temp, dataset)
+    return temp.cost
+
+
+def _route_risk(route, route_idx, dataset):
+    if route_idx >= len(dataset.fleets):
+        return 1e9, 1e9
+
+    fleet = dataset.fleets[route_idx]
+    speed = max(fleet["speed_kmh"], 1e-9)
+    capacity = fleet["capacity_tons"]
+
+    time = 0.0
+    load = 0.0
+    prev = "depot"
+    min_slack = math.inf
+
+    for node in route:
+        if prev == "depot":
+            dist = dataset.dist_depot_to_point(node)
+        else:
+            dist = dataset.dist_point_to_point(prev, node)
+
+        arrival = time + dist / speed
+        tw_start = dataset.tw_start[node]
+        tw_end = dataset.tw_end[node]
+        effective_arrival = max(arrival, tw_start)
+        min_slack = min(min_slack, tw_end - effective_arrival)
+
+        time = effective_arrival + dataset.service_times[node]
+        load += dataset.weights[node]
+        prev = node
+
+    slack_risk = 0.0 if min_slack is math.inf else max(0.0, 1.5 - min_slack)
+    load_risk = max(0.0, (load / capacity) - 0.88) if capacity > 0 else 1e9
+    return slack_risk, load_risk
+
+
+def smart_insertion_cost(solution, dataset, evaluate, node, route_idx, pos):
+    temp = solution.copy()
+
+    if route_idx >= len(temp.routes):
+        return math.inf, math.inf
+
+    temp.routes[route_idx].insert(pos, node)
+
+    evaluate(temp, dataset)
+
+    candidate_route_idx = route_idx
+
+    slack_risk, load_risk = _route_risk(
+        temp.routes[candidate_route_idx],
+        candidate_route_idx,
+        dataset
+    )
+
+    score = temp.cost + 300.0 * slack_risk + 150.0 * load_risk
+    return score, temp.cost
+
+
+def best_insertion_position(solution, dataset, evaluate, node):
+    best_cost = math.inf
+    best_route = None
+    best_pos = None
+
+    for route_idx, route in enumerate(solution.routes):
+        for pos in range(len(route) + 1):
+            cost = insertion_cost(
+                solution,
+                dataset,
+                evaluate,
+                node,
+                route_idx,
+                pos
+            )
+
+            if cost < best_cost:
+                best_cost = cost
+                best_route = route_idx
+                best_pos = pos
+
+    return best_route, best_pos, best_cost
+
+
+def greedy_insert(solution, dataset, evaluate, removed):
+    for node in removed:
+        route_idx, pos, _ = best_insertion_position(
+            solution,
+            dataset,
+            evaluate,
+            node
+        )
+
+        solution.routes[route_idx].insert(pos, node)
+
+    return solution
+
+
+def regret_insert(solution, dataset, evaluate, removed):
+    removed = removed[:]
+
+    while removed:
+        best_node = None
+        best_route = None
+        best_pos = None
+        best_regret = -math.inf
+
+        for node in removed:
+            costs = []
+            locations = []
+
+            for route_idx, route in enumerate(solution.routes):
+                for pos in range(len(route) + 1):
+                    cost = insertion_cost(
+                        solution,
+                        dataset,
+                        evaluate,
+                        node,
+                        route_idx,
+                        pos
+                    )
+                    costs.append(cost)
+                    locations.append((route_idx, pos))
+
+            costs_sorted = sorted(costs)
+            c1 = costs_sorted[0]
+            c2 = costs_sorted[1] if len(costs_sorted) > 1 else c1 + 1000.0
+            regret = c2 - c1
+
+            if regret > best_regret:
+                best_regret = regret
+                idx = costs.index(c1)
+                best_node = node
+                best_route, best_pos = locations[idx]
+
+        solution.routes[best_route].insert(best_pos, best_node)
+
+        removed.remove(best_node)
+
+    return solution
+
+
+def noise_insert(solution, dataset, evaluate, removed, noise_level=0.05):
+    for node in removed:
+        best_score = math.inf
+        best_route = None
+        best_pos = None
+
+        for route_idx, route in enumerate(solution.routes):
+            for pos in range(len(route) + 1):
+                cost = insertion_cost(
+                    solution,
+                    dataset,
+                    evaluate,
+                    node,
+                    route_idx,
+                    pos
+                )
+
+                noise = random.uniform(0, noise_level * max(cost, 1.0))
+                score = cost + noise
+
+                if score < best_score:
+                    best_score = score
+                    best_route = route_idx
+                    best_pos = pos
+
+        solution.routes[best_route].insert(best_pos, node)
+
+    return solution
+
+
+def regret3_insert(solution, dataset, evaluate, removed):
+    removed = removed[:]
+
+    while removed:
+        best_node = None
+        best_route = None
+        best_pos = None
+        best_regret = -math.inf
+
+        for node in removed:
+            costs = []
+            locations = []
+
+            for route_idx, route in enumerate(solution.routes):
+                for pos in range(len(route) + 1):
+                    cost = insertion_cost(
+                        solution,
+                        dataset,
+                        evaluate,
+                        node,
+                        route_idx,
+                        pos
+                    )
+                    costs.append(cost)
+                    locations.append((route_idx, pos))
+
+            costs_sorted = sorted(costs)
+            c1 = costs_sorted[0]
+            c3 = costs_sorted[2] if len(costs_sorted) > 2 else costs_sorted[-1]
+            regret = c3 - c1
+
+            if regret > best_regret:
+                best_regret = regret
+                idx = costs.index(c1)
+                best_node = node
+                best_route, best_pos = locations[idx]
+
+        solution.routes[best_route].insert(best_pos, best_node)
+
+        removed.remove(best_node)
+
+    return solution
+
+
+def smart_regret_insert(solution, dataset, evaluate, removed):
+    removed = list(removed)
+
+    while removed:
+        chosen_node = None
+        chosen_route = None
+        chosen_pos = None
+        best_regret = -math.inf
+        best_primary_cost = math.inf
+
+        for node in removed:
+            scored_moves = []
+
+            for route_idx, route in enumerate(solution.routes):
+                for pos in range(len(route) + 1):
+                    score, raw_cost = smart_insertion_cost(
+                        solution,
+                        dataset,
+                        evaluate,
+                        node,
+                        route_idx,
+                        pos
+                    )
+                    scored_moves.append((score, raw_cost, route_idx, pos))
+
+            scored_moves.sort(key=lambda x: x[0])
+            primary = scored_moves[0][0]
+            secondary = scored_moves[1][0] if len(scored_moves) > 1 else primary + 1000.0
+            regret = secondary - primary
+
+            if regret > best_regret or (
+                math.isclose(regret, best_regret) and scored_moves[0][1] < best_primary_cost
+            ):
+                best_regret = regret
+                best_primary_cost = scored_moves[0][1]
+                chosen_node = node
+                _, _, chosen_route, chosen_pos = scored_moves[0]
+
+        solution.routes[chosen_route].insert(chosen_pos, chosen_node)
+
+        removed.remove(chosen_node)
+
+    return solution
+
+
+def pair_insert(solution, dataset, evaluate, removed):
+    if not removed:
+        return solution
+
+    removed = list(removed)
+
+    while removed:
+        if len(removed) == 1:
+            node = removed.pop()
+            route_idx, pos, _ = best_insertion_position(
+                solution,
+                dataset,
+                evaluate,
+                node
+            )
+
+            solution.routes[route_idx].insert(pos, node)
+
+            continue
+
+        best_pair = None
+        best_route = None
+        best_pos = None
+        best_cost = math.inf
+
+        for i in range(len(removed)):
+            for j in range(i + 1, len(removed)):
+                n1 = removed[i]
+                n2 = removed[j]
+
+                for route_idx, route in enumerate(solution.routes):
+                    for pos in range(len(route) + 1):
+                        temp = solution.copy()
+                        temp.routes[route_idx].insert(pos, n1)
+                        temp.routes[route_idx].insert(pos + 1, n2)
+                        evaluate(temp, dataset)
+
+                        if temp.cost < best_cost:
+                            best_cost = temp.cost
+                            best_pair = (n1, n2)
+                            best_route = route_idx
+                            best_pos = pos
+
+        if best_pair is None:
+            node = removed.pop()
+            route_idx, pos, _ = best_insertion_position(
+                solution,
+                dataset,
+                evaluate,
+                node
+            )
+
+            solution.routes[route_idx].insert(pos, node)
+
+            continue
+
+        n1, n2 = best_pair
+
+        solution.routes[best_route].insert(best_pos, n1)
+        solution.routes[best_route].insert(best_pos + 1, n2)
+
+        removed.remove(n1)
+        removed.remove(n2)
+
+    return solution

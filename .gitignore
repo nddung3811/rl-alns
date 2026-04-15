@@ -1,0 +1,27 @@
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+
+# Environment files
+.env
+.pytest_cache/
+
+# Data and generated files
+results/
+tests/
+*.npz
+*.png
+*.jpg
+*.npy
+
+# IDE / OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

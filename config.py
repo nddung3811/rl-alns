@@ -1,0 +1,200 @@
+import os
+
+RESULTS_ALGORITHM_PARAMS = "results/algorithm_params"
+LIST_NUMBER_OF_VESSELS = [3]
+LIST_NUMBER_OF_DEBRIS = [20]
+LIST_DISTRIBUTION = ["exponential"]
+
+DATA_FILE = "data"
+DISTANCE_MATRIX_FILE = "distance"
+OUTPUT_FILE = "results/results_50.csv"
+
+DATA_FOLDER = DATA_FILE
+PREPROCESS_FOLDER = DISTANCE_MATRIX_FILE
+OUTPUT_FORMAT = "npy"
+
+# Earth radius in kilometers (standard value used in maritime routing)
+EARTH_RADIUS_KM = 6373.0
+
+# Study area center (example: North Sea)
+CENTER_LAT = 54.0
+CENTER_LON = 2.5
+AREA_RADIUS_KM = 350
+
+# Fixed depot (port) location - will be row 1 in the CSV
+DEPOT_LAT = 53.5511
+DEPOT_LON = 0.0800
+
+# Debris properties
+WEIGHT_RANGE = (1.0, 8.0)
+SERVICE_TIME_RANGE = (0.35, 1.6)
+
+# Time window settings
+TW_START_MEAN = 7.0
+TW_DURATION_MEAN = 3.5
+TW_JITTER = 2.0
+
+# Earth radius in km
+R = 6373.0
+
+# =============================================================================
+# Cost parameters (exactly as defined in the paper)
+# =============================================================================
+FUEL_COST_PER_LITER = 1.0
+
+# Critical parameter: fuel consumption rate in liters per ton per kilometer
+# Typical values for medium-sized collection vessels: 0.0004 – 0.0012 L/(ton·km)
+FUEL_CONSUMPTION_RATE = 0.00075
+
+# =============================================================================
+# Fleet configuration
+# =============================================================================
+BASE_FLEET = {
+    "id": 1,
+    "capacity_tons": 30.0,
+    "speed_kmh": 24.0,
+    "fuel_tank_liters": 8000.0,
+    "light_displacement_tons": 200.0,
+    "labor_cost_per_hour": 50.0,
+    "daily_rental_cost": 300.0,
+    "daily_insurance_cost": 150.0,
+}
+
+FLEET_TEMPLATES = [
+    {
+        "capacity_tons": 24.0,
+        "speed_kmh": 27.0,
+        "fuel_tank_liters": 7000.0,
+        "light_displacement_tons": 180.0,
+        "labor_cost_per_hour": 54.0,
+        "daily_rental_cost": 280.0,
+        "daily_insurance_cost": 140.0,
+    },
+    {
+        "capacity_tons": 28.0,
+        "speed_kmh": 25.0,
+        "fuel_tank_liters": 7600.0,
+        "light_displacement_tons": 195.0,
+        "labor_cost_per_hour": 52.0,
+        "daily_rental_cost": 300.0,
+        "daily_insurance_cost": 150.0,
+    },
+    {
+        "capacity_tons": 32.0,
+        "speed_kmh": 23.0,
+        "fuel_tank_liters": 8200.0,
+        "light_displacement_tons": 210.0,
+        "labor_cost_per_hour": 49.0,
+        "daily_rental_cost": 325.0,
+        "daily_insurance_cost": 160.0,
+    },
+    {
+        "capacity_tons": 36.0,
+        "speed_kmh": 21.0,
+        "fuel_tank_liters": 9000.0,
+        "light_displacement_tons": 230.0,
+        "labor_cost_per_hour": 47.0,
+        "daily_rental_cost": 345.0,
+        "daily_insurance_cost": 170.0,
+    },
+]
+
+
+def compute_num_vessels(num_debris: int):
+
+    """
+    heuristic scaling:
+    khoảng 6–10 điểm / tàu
+    """
+
+    if num_debris <= 30:
+        return 4
+
+    if num_debris <= 60:
+        return 8
+
+    if num_debris <= 80:
+        return 11
+
+    if num_debris <= 120:
+        return 16
+    if num_debris <= 220:
+        return 32
+    # fallback
+    return max(4, int(num_debris / 8))
+
+
+def select_fleet_by_debris(num_debris):
+
+    K = compute_num_vessels(num_debris)
+
+    fleets = []
+
+    for i in range(K):
+        template = FLEET_TEMPLATES[i % len(FLEET_TEMPLATES)]
+        f = BASE_FLEET.copy()
+        f.update(template)
+        f["id"] = i + 1
+
+        fleets.append(f)
+
+    return fleets
+BIG_M = 1e6
+INFEASIBLE_PENALTY = 1e12
+
+# Metaheuristic parameters
+ALNS_BASE_CONFIG = {
+    "elite_size": 5,
+    "iterations": 20000,
+    "initial_temperature": 4000.0,
+    "cooling_rate": 0.9995,
+    "restart_stagnation": 600,
+    "restart_temperature_floor": 250.0,
+}
+
+ALNS_ADA_CONFIG = {
+    "rho": 0.2,
+    "iterations": 20000,
+    "initial_temperature": 4000.0,
+    "cooling_rate": 0.9995,
+    "restart_stagnation": 600,
+    "restart_temperature_floor": 250.0,
+}
+
+Q_LEARNING_CONFIG = {
+    "alpha": 0.15,
+    "gamma": 0.2,
+    "epsilon": 1.0,
+    "epsilon_decay": 0.99985,
+    "min_epsilon": 0.05,
+}
+
+Q_DIAGNOSTICS_CONFIG = {
+    "enabled": True,
+    "output_dir": "results/q_diagnostics",
+    "iteration_log_every": 1,
+    "q_snapshot_every": 200,
+}
+
+# The new reward logic is step-wise, so we don't strictly need cost_scale anymore.
+# We'll just define the reward constants here for easy tweaking.
+Q_REWARD_CONFIG = {
+    "global_best": 5.0,
+    "improved": 1.0,
+    "accepted": 0.15,
+    "rejected": -0.2,
+    "improvement_multiplier": 50.0, 
+}
+
+ALNS_Q_CONFIG = {
+    "elite_size": 5,
+    "iterations": 20000,
+    "initial_temperature": 4000.0,
+    "cooling_rate": 0.9995,
+    "restart_stagnation": 600,
+    "restart_temperature_floor": 250.0,
+    "restart_epsilon": 0.15,
+    "best_gap_ratio_bins": (0.01, 0.05),
+    "stagnation_bins": (400, 2500),
+    "search_phase_ratio_bins": (0.35,),
+}

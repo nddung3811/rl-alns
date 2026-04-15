@@ -1,0 +1,353 @@
+import math
+import random
+
+
+def all_nodes(solution):
+    nodes = []
+
+    for route in solution.routes:
+        nodes.extend(route)
+
+    return nodes
+
+
+def remove_node(solution, node):
+    for route in solution.routes:
+        if node in route:
+            route.remove(node)
+            break
+
+
+def _resolve_remove_count(route, q):
+    if not route:
+        return 0
+
+    if isinstance(q, float) and q <= 1.0:
+        return min(len(route), max(1, int(math.ceil(q * len(route)))))
+
+    return min(len(route), max(1, int(q)))
+
+
+def random_removal(solution, q):
+    removed = []
+    nodes = all_nodes(solution)
+
+    q = min(q, len(nodes))
+    selected = random.sample(nodes, q)
+
+    for node in selected:
+        remove_node(solution, node)
+        removed.append(node)
+
+    return removed
+
+
+def route_removal(solution):
+    if not solution.routes:
+        return []
+
+    non_empty_indices = [
+        idx for idx, route in enumerate(solution.routes)
+        if route
+    ]
+    if not non_empty_indices:
+        return []
+
+    route_idx = random.choice(non_empty_indices)
+    route = solution.routes[route_idx]
+    removed = route[:]
+    solution.routes[route_idx] = []
+    return removed
+
+
+def worst_removal(solution, dataset, evaluate, q):
+    removed = []
+    q = min(q, len(all_nodes(solution)))
+
+    for _ in range(q):
+        base_cost = solution.cost
+        worst_node = None
+        worst_gain = -math.inf
+
+        for node in all_nodes(solution):
+            temp = solution.copy()
+            remove_node(temp, node)
+            evaluate(temp, dataset)
+            gain = base_cost - temp.cost
+
+            if gain > worst_gain:
+                worst_gain = gain
+                worst_node = node
+
+        if worst_node is None:
+            break
+
+        remove_node(solution, worst_node)
+        removed.append(worst_node)
+
+    return removed
+
+
+def build_relatedness_matrix(dataset):
+    n = dataset.n_points
+    matrix = [[0.0] * n for _ in range(n)]
+
+    max_dist = 0.0
+    max_tw = 0.0
+    max_demand = 0.0
+
+    for i in range(n):
+        for j in range(n):
+            if i == j:
+                continue
+
+            dist = dataset.dist_point_to_point(i, j)
+            max_dist = max(max_dist, dist)
+            max_tw = max(max_tw, abs(dataset.tw_start[i] - dataset.tw_start[j]))
+            max_demand = max(max_demand, abs(dataset.weights[i] - dataset.weights[j]))
+
+    for i in range(n):
+        for j in range(n):
+            if i == j:
+                continue
+
+            dist = dataset.dist_point_to_point(i, j) / (max_dist + 1e-9)
+            tw = abs(dataset.tw_start[i] - dataset.tw_start[j]) / (max_tw + 1e-9)
+            demand = abs(dataset.weights[i] - dataset.weights[j]) / (max_demand + 1e-9)
+
+            matrix[i][j] = 1.0 * dist + 0.6 * tw + 0.4 * demand
+
+    return matrix
+
+
+def shaw_removal(solution, dataset, q, relatedness_matrix, randomness=3):
+    nodes = all_nodes(solution)
+    if not nodes:
+        return []
+
+    q = min(q, len(nodes))
+    seed = random.choice(nodes)
+    removed = [seed]
+    remove_node(solution, seed)
+
+    while len(removed) < q:
+        candidates = all_nodes(solution)
+        if not candidates:
+            break
+
+        scores = []
+
+        for node in candidates:
+            rel = min(
+                relatedness_matrix[node][removed_node]
+                for removed_node in removed
+            )
+            scores.append((node, rel))
+
+        scores.sort(key=lambda x: x[1])
+        k = min(randomness, len(scores))
+        chosen = random.choice(scores[:k])[0]
+
+        remove_node(solution, chosen)
+        removed.append(chosen)
+
+    return removed
+
+
+def load_balanced_removal(solution, dataset, q):
+    routes = solution.routes
+    if not routes:
+        return []
+
+    route_loads = [
+        sum(dataset.weights[node] for node in route)
+        for route in routes
+    ]
+
+    route_idx = max(range(len(routes)), key=lambda i: route_loads[i])
+    route = routes[route_idx]
+    k = _resolve_remove_count(route, q)
+    if k == 0:
+        return []
+
+    removed = sorted(
+        route,
+        key=lambda node: dataset.weights[node],
+        reverse=True
+    )[:k]
+
+    routes[route_idx] = [node for node in route if node not in removed]
+    return removed
+
+
+def distance_removal(solution, dataset, q):
+    routes = solution.routes
+    if not routes:
+        return []
+
+    route_idx = random.randrange(len(routes))
+    route = routes[route_idx]
+    k = _resolve_remove_count(route, q)
+    if k == 0:
+        return []
+
+    def node_score(node):
+        if len(route) <= 1:
+            return 0.0
+
+        return sum(
+            dataset.dist_point_to_point(node, other)
+            for other in route
+            if other != node
+        )
+
+    removed = sorted(route, key=node_score, reverse=True)[:k]
+    routes[route_idx] = [node for node in route if node not in removed]
+    return removed
+
+
+def time_window_conflict_removal(solution, dataset, q):
+    scored_nodes = []
+
+    for route_idx, route in enumerate(solution.routes):
+        if not route:
+            continue
+
+        fleet = dataset.fleets[min(route_idx, len(dataset.fleets) - 1)]
+        speed = max(fleet["speed_kmh"], 1e-9)
+
+        time = 0.0
+        prev = "depot"
+
+        for node in route:
+            if prev == "depot":
+                dist = dataset.dist_depot_to_point(node)
+            else:
+                dist = dataset.dist_point_to_point(prev, node)
+
+            arrival = time + dist / speed
+            tw_start = dataset.tw_start[node]
+            tw_end = dataset.tw_end[node]
+
+            lateness = max(0.0, arrival - tw_end)
+            effective_arrival = max(arrival, tw_start)
+            slack = tw_end - effective_arrival
+            score = 8.0 * lateness - slack
+
+            scored_nodes.append((node, score))
+
+            time = effective_arrival + dataset.service_times[node]
+            prev = node
+
+    if not scored_nodes:
+        return []
+
+    q = min(int(q), len(scored_nodes))
+    scored_nodes.sort(key=lambda x: x[1], reverse=True)
+    removed = [node for node, _ in scored_nodes[:q]]
+
+    for node in removed:
+        remove_node(solution, node)
+
+    return removed
+
+
+def bad_edge_removal(solution, dataset, q):
+    edge_scores = []
+
+    for route in solution.routes:
+        if not route:
+            continue
+
+        if len(route) == 1:
+            node = route[0]
+            score = (
+                dataset.dist_depot_to_point(node)
+                + dataset.dist_point_to_depot(node)
+            )
+            edge_scores.append((node, score))
+            continue
+
+        for idx, node in enumerate(route):
+            prev_node = "depot" if idx == 0 else route[idx - 1]
+            next_node = "depot" if idx == len(route) - 1 else route[idx + 1]
+
+            if prev_node == "depot":
+                in_dist = dataset.dist_depot_to_point(node)
+            else:
+                in_dist = dataset.dist_point_to_point(prev_node, node)
+
+            if next_node == "depot":
+                out_dist = dataset.dist_point_to_depot(node)
+            else:
+                out_dist = dataset.dist_point_to_point(node, next_node)
+
+            edge_scores.append((node, in_dist + out_dist))
+
+    if not edge_scores:
+        return []
+
+    q = min(int(q), len(edge_scores))
+    edge_scores.sort(key=lambda x: x[1], reverse=True)
+    removed = []
+
+    for node, _ in edge_scores:
+        if node not in removed:
+            removed.append(node)
+        if len(removed) >= q:
+            break
+
+    for node in removed:
+        remove_node(solution, node)
+
+    return removed
+
+
+def update_neighbor_graph(graph, solution, cost):
+    for route in solution.routes:
+        if not route:
+            continue
+        prev = 0
+        for node in route:
+            if cost < graph[prev, node]:
+                graph[prev, node] = cost
+            prev = node
+        if cost < graph[prev, 0]:
+            graph[prev, 0] = cost
+
+
+def neighbor_graph_removal(solution, graph, q, best_cost):
+    scored_nodes = []
+    penalty = 2.0 * best_cost if (best_cost and math.isfinite(best_cost) and best_cost > 0) else 10000.0
+
+    for route in solution.routes:
+        if not route:
+            continue
+            
+        for idx, node in enumerate(route):
+            prev = route[idx - 1] if idx > 0 else 0
+            nxt = route[idx + 1] if idx < len(route) - 1 else 0
+
+            in_edge = graph[prev, node]
+            out_edge = graph[node, nxt]
+
+            if not math.isfinite(in_edge):
+                in_edge = penalty
+            if not math.isfinite(out_edge):
+                out_edge = penalty
+
+            denom = best_cost if (best_cost and math.isfinite(best_cost) and best_cost > 0) else 1.0
+            score = (in_edge + out_edge) / denom
+            scored_nodes.append((node, score))
+
+    if not scored_nodes:
+        return []
+
+    q = min(int(q), len(scored_nodes))
+    scored_nodes.sort(key=lambda x: x[1], reverse=True)
+    removed = [node for node, _ in scored_nodes[:q]]
+
+    for node in removed:
+        remove_node(solution, node)
+
+    return removed
