@@ -48,7 +48,7 @@ DEFAULT_DATASETS = [
     "marine_debris_50_clustered_outliers_02.csv",
     #"marine_debris_50_heterogeneous.csv",
 ]
-RUN_MODE = os.environ.get("MAIN_RUN_MODE", "parallel_by_seed").strip().lower()
+RUN_MODE = os.environ.get("MAIN_RUN_MODE", "sequential").strip().lower()
 PARALLEL_WORKERS = int(os.environ.get("MAIN_PARALLEL_WORKERS", str(max(1, mp.cpu_count() - 1))))
 RESULTS_ROOT_DIR = os.environ.get(
     "MAIN_RESULTS_ROOT",
