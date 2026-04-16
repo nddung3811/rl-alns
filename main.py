@@ -3,11 +3,16 @@ import math
 import multiprocessing as mp
 import os
 import random
+import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
 import torch
+
+# Set matplotlib backend BEFORE importing anything that uses matplotlib
+import matplotlib
+matplotlib.use('Agg')
 
 import config
 from config import DATA_FILE
@@ -52,18 +57,6 @@ RESULTS_ROOT_DIR = os.environ.get(
 
 ALGORITHM_SPECS = [
     {
-        "name": "ALNS-Ada",
-        "slug": "alns_ada",
-        "runner": "classic",
-        "class": ALNS_ada,
-    },
-    {
-        "name": "ALNS",
-        "slug": "alns",
-        "runner": "classic",
-        "class": ALNS,
-    },
-    {
         "name": "ALNS-Q",
         "slug": "alns_q",
         "runner": "qlearning",
@@ -74,6 +67,18 @@ ALGORITHM_SPECS = [
         "slug": "alns_sarsa",
         "runner": "sarsa",
         "class": ALNS_SARSA,
+    },
+    {
+        "name": "ALNS-Ada",
+        "slug": "alns_ada",
+        "runner": "classic",
+        "class": ALNS_ada,
+    },
+    {
+        "name": "ALNS",
+        "slug": "alns",
+        "runner": "classic",
+        "class": ALNS,
     },
 ]
 ALGORITHM_BY_NAME = {
@@ -239,6 +244,14 @@ def execute_single_run(dataset_name, algorithm_name, run_idx):
     result["algorithm_name"] = algorithm_name
     summary = build_run_summary(dataset_name, dataset, result)
 
+    cost_history = result.get("cost_history", [])
+    if len(cost_history) > 500:
+        step = max(1, len(cost_history) // 500)
+        downsampled_history = cost_history[::step]
+        if downsampled_history[-1] != cost_history[-1]:
+            downsampled_history.append(cost_history[-1])
+        cost_history = downsampled_history
+
     return {
         "dataset_name": dataset_name,
         "algorithm": algorithm_name,
@@ -252,7 +265,7 @@ def execute_single_run(dataset_name, algorithm_name, run_idx):
             "final_cost": result["final_cost"],
             "execution_time": result["execution_time"],
             "final_routes": result.get("final_routes") or [],
-            "cost_history": result.get("cost_history", []),
+            "cost_history": cost_history,
         },
         "summary": summary,
     }
@@ -458,7 +471,7 @@ def run_dataset_parallel_by_seed(dataset_name, dataset, run_output_dir, master_c
                 )
                 future_map[future] = (run_idx, spec["name"])
 
-        for future in concurrent.futures.as_completed(future_map):
+        for future in concurrent.futures.as_completed(future_map, timeout=3600):
             run_idx, algorithm_name = future_map[future]
             run_data = future.result()
             print(
@@ -469,6 +482,8 @@ def run_dataset_parallel_by_seed(dataset_name, dataset, run_output_dir, master_c
             write_master_run_row(master_csv_path, run_data)
             write_per_run_artifacts(run_output_dir, dataset, run_data)
             algorithm_runs[algorithm_name].append(run_data)
+        
+        executor.shutdown(wait=True)
 
     return [
         summarize_algorithm_runs(dataset_name, dataset, spec["name"], algorithm_runs[spec["name"]])
@@ -553,8 +568,15 @@ def main():
     print(f"Run artifacts saved to {run_output_dir}")
     print(f"Master run CSV: {master_csv_path}")
     print(f"Comparison summary: {comparison_summary_path}")
+    sys.exit(0)
 
 
 if __name__ == "__main__":
     mp.freeze_support()
-    main()
+    try:
+        main()
+    except Exception as e:
+        print(f"Error: {e}")
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
