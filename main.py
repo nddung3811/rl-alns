@@ -471,7 +471,7 @@ def run_dataset_parallel_by_seed(dataset_name, dataset, run_output_dir, master_c
                 )
                 future_map[future] = (run_idx, spec["name"])
 
-        for future in concurrent.futures.as_completed(future_map, timeout=3600):
+        for future in concurrent.futures.as_completed(future_map):
             run_idx, algorithm_name = future_map[future]
             run_data = future.result()
             print(
