@@ -93,15 +93,16 @@ class QLearningOperatorSelector:
         return destroy_idx, repair_idx, strength_idx
 
     def select_action(self, state, epsilon_override=None):
-        epsilon = self.epsilon if epsilon_override is None else float(epsilon_override)
-        if random.random() < epsilon:
-            action_id = random.randint(0, self.n_actions - 1)
-            mode = "explore"
-        else:
-            best_value = np.max(self.Q[state])
-            best_actions = np.flatnonzero(self.Q[state] == best_value)
-            action_id = int(random.choice(best_actions.tolist()))
-            mode = "exploit"
+        tau = self.epsilon if epsilon_override is None else float(epsilon_override)
+        tau = max(0.01, tau)
+        
+        q_vals = self.Q[state]
+        max_q = np.max(q_vals)
+        exp_q = np.exp((q_vals - max_q) / tau)
+        probs = exp_q / np.sum(exp_q)
+        
+        action_id = int(np.random.choice(self.n_actions, p=probs))
+        mode = "softmax"
 
         destroy_idx, repair_idx, strength_idx = self.decode_action(action_id)
         return {
@@ -195,10 +196,9 @@ class RLBaseALNS(BaseALNS):
     def __init__(self, dataset, selector=None, diagnostics=None, episode=1):
         super().__init__(dataset=dataset, elite_size=config.ALNS_Q_CONFIG["elite_size"])
         self.episode = episode
-        self.best_gap_ratio_bins = config.ALNS_Q_CONFIG["best_gap_ratio_bins"]
+        self.best_gap_ratio_bins = [0.05]  # Close, Far
         self.stagnation_bins = config.ALNS_Q_CONFIG["stagnation_bins"]
-        self.search_phase_ratio_bins = config.ALNS_Q_CONFIG["search_phase_ratio_bins"]
-        self.n_states = 54
+        self.n_states = 18
         self.destroy_ops = ["random", "shaw", "worst", "neighbor_graph"]
         self.repair_ops = [greedy_insert, regret_insert, smart_regret_insert]
         self.destroy_strength = [0.15, 0.25, 0.35]
@@ -214,23 +214,21 @@ class RLBaseALNS(BaseALNS):
         return construct_initial_solution(self.dataset, evaluate_solution)
 
     def _compute_state_features(self, solution, progress_ratio=0.0, stagnation_steps=0, best_gap_ratio=0.0, improved_flag=0):
-        s_best_gap = 2
-        for idx, threshold in enumerate(self.best_gap_ratio_bins):
-            if best_gap_ratio < threshold:
-                s_best_gap = idx
-                break
+        # s_best_gap: 0 (Close < 0.05), 1 (Far >= 0.05)
+        s_best_gap = 0 if best_gap_ratio < 0.05 else 1
+        
+        # s_stagnation: 0 (Normal), 1 (Stagnating), 2 (Deep)
         s_stagnation = 2
         for idx, threshold in enumerate(self.stagnation_bins):
             if stagnation_steps < threshold:
                 s_stagnation = idx
                 break
-        s_search_phase = 2
-        for idx, threshold in enumerate(self.search_phase_ratio_bins):
-            if progress_ratio < threshold:
-                s_search_phase = idx
-                break
+                
+        # s_improved: 0 (Reject), 1 (Accept), 2 (Improve)
         s_improved = int(improved_flag)
-        state = (s_best_gap * 18) + (s_stagnation * 6) + (s_search_phase * 2) + s_improved
+        
+        # State index logic: 3 * 2 * 3 = 18 states
+        state = (s_stagnation * 6) + (s_best_gap * 3) + s_improved
         return {"state": int(state)}
 
     @staticmethod
@@ -253,10 +251,7 @@ class RLBaseALNS(BaseALNS):
         if op_name == "distance":
             return distance_removal(solution, self.dataset, q)
         if op_name == "neighbor_graph":
-            prob = min(1.0, iteration / 5000.0)
-            if random.random() < prob:
-                return neighbor_graph_removal(solution, self.neighbor_graph, q, best_cost)
-            return random_removal(solution, q)
+            return neighbor_graph_removal(solution, self.dataset, self.neighbor_graph, q, best_cost)
         if op_name == "bad_edge":
             return bad_edge_removal(solution, self.dataset, q)
         raise ValueError(f"Unknown destroy operator: {op_name}")
@@ -340,15 +335,18 @@ class RLBaseALNS(BaseALNS):
                 if math.isfinite(prev_best_feasible_cost) and prev_best_feasible_cost > 0:
                     best_improvement_ratio = max(0.0, (prev_best_feasible_cost - candidate.cost) / prev_best_feasible_cost)
                 reward = config.Q_REWARD_CONFIG.get("global_best", 5.0) + (best_improvement_ratio * multiplier)
-                improved_flag = 1
+                improved_flag = 2
             elif candidate.cost < old_cost and candidate_is_feasible:
                 reward = config.Q_REWARD_CONFIG.get("improved", 1.0) + (improvement_ratio * multiplier)
-                improved_flag = 1
+                improved_flag = 2
             elif accepted:
-                reward = config.Q_REWARD_CONFIG.get("accepted", 0.0)
-                improved_flag = 0
+                if candidate_is_feasible:
+                    reward = config.Q_REWARD_CONFIG.get("accepted", 0.15)
+                else:
+                    reward = config.Q_REWARD_CONFIG.get("unfeasible_accepted", -0.1)
+                improved_flag = 1
             else:
-                reward = config.Q_REWARD_CONFIG.get("rejected", -0.1)
+                reward = config.Q_REWARD_CONFIG.get("rejected", -0.2)
                 improved_flag = 0
 
             next_state = self._compute_state_features(

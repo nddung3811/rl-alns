@@ -37,7 +37,7 @@ from src.utils.result_writer import write_result_to_csv
 from src.services.training import QLearningTrainer, SarsaTrainer
 
 
-NUM_RUNS = 10
+NUM_RUNS = 6
 BASE_SEED = 20260404
 CLASSIC_ATTEMPTS = 1
 RL_TRAINER_SEEDS = 1
@@ -46,7 +46,16 @@ DEFAULT_DATASETS = [
     "marine_debris_50_clustered_outliers.csv",
     "marine_debris_50_clustered_outliers_01.csv",
     "marine_debris_50_clustered_outliers_02.csv",
-    #"marine_debris_50_heterogeneous.csv",
+    "marine_debris_50_heterogeneous_01.csv",
+    "marine_debris_50_heterogeneous_02.csv",
+    "marine_debris_100_clustered_outliers_01.csv",
+    "marine_debris_100_clustered_outliers_02.csv",
+    "marine_debris_100_heterogeneous_01.csv",
+    "marine_debris_100_heterogeneous_02.csv",
+    "marine_debris_200_clustered_outliers_01.csv",
+    "marine_debris_200_clustered_outliers_02.csv",
+    "marine_debris_200_heterogeneous_01.csv",
+    "marine_debris_200_heterogeneous_02.csv",
 ]
 RUN_MODE = os.environ.get("MAIN_RUN_MODE", "sequential").strip().lower()
 PARALLEL_WORKERS = int(os.environ.get("MAIN_PARALLEL_WORKERS", str(max(1, mp.cpu_count() - 1))))
@@ -75,7 +84,7 @@ ALGORITHM_SPECS = [
         "class": ALNS_ada,
     },
     {
-        "name": "ALNS",
+       "name": "ALNS",
         "slug": "alns",
         "runner": "classic",
         "class": ALNS,

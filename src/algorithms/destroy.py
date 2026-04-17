@@ -316,7 +316,7 @@ def update_neighbor_graph(graph, solution, cost):
             graph[prev, 0] = cost
 
 
-def neighbor_graph_removal(solution, graph, q, best_cost):
+def neighbor_graph_removal(solution, dataset, graph, q, best_cost):
     scored_nodes = []
     penalty = 2.0 * best_cost if (best_cost and math.isfinite(best_cost) and best_cost > 0) else 10000.0
 
@@ -325,16 +325,23 @@ def neighbor_graph_removal(solution, graph, q, best_cost):
             continue
             
         for idx, node in enumerate(route):
-            prev = route[idx - 1] if idx > 0 else 0
-            nxt = route[idx + 1] if idx < len(route) - 1 else 0
+            prev_node = route[idx - 1] if idx > 0 else "depot"
+            next_node = route[idx + 1] if idx < len(route) - 1 else "depot"
+            
+            # Convert "depot" to graph index 0
+            prev_idx = prev_node if prev_node != "depot" else 0
+            next_idx = next_node if next_node != "depot" else 0
 
-            in_edge = graph[prev, node]
-            out_edge = graph[node, nxt]
+            in_edge = graph[prev_idx, node]
+            out_edge = graph[node, next_idx]
 
             if not math.isfinite(in_edge):
-                in_edge = penalty
+                in_dist = dataset.dist_depot_to_point(node) if prev_node == "depot" else dataset.dist_point_to_point(prev_node, node)
+                in_edge = penalty + in_dist
+                
             if not math.isfinite(out_edge):
-                out_edge = penalty
+                out_dist = dataset.dist_point_to_depot(node) if next_node == "depot" else dataset.dist_point_to_point(node, next_node)
+                out_edge = penalty + out_dist
 
             denom = best_cost if (best_cost and math.isfinite(best_cost) and best_cost > 0) else 1.0
             score = (in_edge + out_edge) / denom

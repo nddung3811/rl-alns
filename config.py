@@ -182,6 +182,7 @@ Q_REWARD_CONFIG = {
     "global_best": 5.0,
     "improved": 1.0,
     "accepted": 0.15,
+    "unfeasible_accepted": -0.1,
     "rejected": -0.2,
     "improvement_multiplier": 50.0, 
 }
@@ -194,7 +195,5 @@ ALNS_Q_CONFIG = {
     "restart_stagnation": 600,
     "restart_temperature_floor": 250.0,
     "restart_epsilon": 0.15,
-    "best_gap_ratio_bins": (0.01, 0.05),
     "stagnation_bins": (400, 2500),
-    "search_phase_ratio_bins": (0.35,),
 }

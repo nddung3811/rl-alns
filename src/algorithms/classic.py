@@ -59,10 +59,7 @@ class ALNS(BaseALNS):
         if op_name == "distance":
             return distance_removal(solution, self.dataset, q)
         if op_name == "neighbor_graph":
-            prob = min(1.0, iteration / 5000.0)
-            if random.random() < prob:
-                return neighbor_graph_removal(solution, self.neighbor_graph, q, best_cost)
-            return random_removal(solution, q)
+            return neighbor_graph_removal(solution, self.dataset, self.neighbor_graph, q, best_cost)
         if op_name == "bad_edge":
             return bad_edge_removal(solution, self.dataset, q)
         raise ValueError(f"Unknown destroy operator: {op_name}")
