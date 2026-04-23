@@ -163,10 +163,13 @@ ALNS_ADA_CONFIG = {
 
 Q_LEARNING_CONFIG = {
     "alpha": 0.15,
-    "gamma": 0.2,
-    "epsilon": 1.0,
-    "epsilon_decay": 0.99985,
-    "min_epsilon": 0.05,
+    "gamma": 0.35,
+    "softmax_tau": 1.0,
+    "tau_decay": 0.9999,
+    "min_tau": 0.15,
+    "softmax_tau_min": 0.20,
+    "softmax_tau_max": 1.25,
+    "q_init": 1.0,
 }
 
 Q_DIAGNOSTICS_CONFIG = {
@@ -179,12 +182,17 @@ Q_DIAGNOSTICS_CONFIG = {
 # The new reward logic is step-wise, so we don't strictly need cost_scale anymore.
 # We'll just define the reward constants here for easy tweaking.
 Q_REWARD_CONFIG = {
-    "global_best": 5.0,
-    "improved": 1.0,
-    "accepted": 0.15,
-    "unfeasible_accepted": -0.1,
-    "rejected": -0.2,
-    "improvement_multiplier": 50.0, 
+    "global_best": 8.0,
+    "best_feasible_improved": 4.0,
+    "feasible_recovery": 3.0,
+    "improved": 1.5,
+    "accepted": 0.2,
+    "accepted_infeasible": -0.4,
+    "rejected": -0.35,
+    "rejection_streak_penalty": -0.25,
+    "infeasible_streak_penalty": -0.3,
+    "deep_stagnation_penalty": -0.2,
+    "improvement_multiplier": 40.0,
 }
 
 ALNS_Q_CONFIG = {
@@ -194,6 +202,6 @@ ALNS_Q_CONFIG = {
     "cooling_rate": 0.9995,
     "restart_stagnation": 600,
     "restart_temperature_floor": 250.0,
-    "restart_epsilon": 0.15,
+    "restart_tau": 0.30,
     "stagnation_bins": (400, 2500),
 }

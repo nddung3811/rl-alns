@@ -9,12 +9,12 @@ np.random.seed(42)
 N_DEBRIS = 100
 DISTRIBUTION = "exponential"  # kept for single-run compatibility
 DEBRIS_SIZES = [50, 100, 200]
-DISTRIBUTIONS = [ "clustered_outliers", "heterogeneous"]#"uniform",, "normal", "exponential"
+DISTRIBUTIONS = [ "clustered_outliers", "heterogeneous", "normal"]#"uniform",, , "exponential"
 SERVICE_TIME_RANGE = (0.5, 1.5)
 GENERATE_ALL_VARIANTS = True
 TARGET_DEBRIS_SIZE = 50
 TARGET_DISTRIBUTION = "normal"
-MAPS_PER_VARIANT =2
+MAPS_PER_VARIANT =10
 
 def haversine_km(lat1, lon1, lat2, lon2):
     lat1, lon1, lat2, lon2 = map(radians, [lat1, lon1, lat2, lon2])

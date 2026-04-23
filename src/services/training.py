@@ -8,7 +8,7 @@ import re
 import logging
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Optional, Type
+from typing import Any, Callable, Optional, Type
 
 import numpy as np
 
@@ -26,7 +26,7 @@ class EpisodeResult:
     episode: int
     final_cost: float
     execution_time: float
-    epsilon: float
+    tau: float
     q_table_path: str
     diagnostics_files: dict[str, str]
 
@@ -86,11 +86,29 @@ class RLTrainer:
         random.seed(combined_seed)
         np.random.seed(combined_seed % (2**32 - 1))
 
+    @staticmethod
+    def _compact_result(result: dict[str, Any]) -> dict[str, Any]:
+        """Keep only serializable fields needed for resume/final reporting."""
+        return {
+            "initial_solution": [],
+            "final_solution": [],
+            "initial_cost": result["initial_cost"],
+            "final_cost": result["final_cost"],
+            "final_routes": result.get("final_routes") or [],
+            "execution_time": result["execution_time"],
+            "diagnostics_files": result.get("diagnostics_files", {}),
+            "cost_history": result.get("cost_history", []),
+        }
+
     def train(
         self,
         selector: Optional[Any] = None,
         save_q_table: bool = True,
         diagnostics_label: Optional[str] = None,
+        should_skip: Optional[Callable[[int, int], bool]] = None,
+        progress_callback: Optional[Callable[[dict[str, Any]], None]] = None,
+        initial_state: Optional[dict[str, Any]] = None,
+        episode_start_callback: Optional[Callable[[int, int], None]] = None,
     ) -> TrainingResult:
         bootstrap_alns = self.solver_class(self.dataset)
 
@@ -104,12 +122,25 @@ class RLTrainer:
             selector.load(self.q_table_path_base)
             logger.info("Loaded Q-table: %s", self.q_table_path_base)
 
-        best_result = None
-        episode_results: list[dict[str, Any]] = []
-        total_execution_time = 0.0
+        initial_state = initial_state or {}
+        best_result = deepcopy(initial_state.get("best_result"))
+        episode_results: list[dict[str, Any]] = deepcopy(initial_state.get("episode_results", []))
+        total_execution_time = float(initial_state.get("total_execution_time", 0.0))
 
         for seed in range(1, self.seeds + 1):
             for episode in range(1, self.episodes + 1):
+                if should_skip is not None and should_skip(seed, episode):
+                    logger.info(
+                        "%s | skipping completed seed %s episode %s",
+                        self.algorithm_label,
+                        seed,
+                        episode,
+                    )
+                    continue
+
+                if episode_start_callback is not None:
+                    episode_start_callback(seed, episode)
+
                 if self.base_seed is not None:
                     combined_seed = int(self.base_seed) + seed * 1009 + episode * 9176
                     self._set_seeds(combined_seed)
@@ -133,28 +164,113 @@ class RLTrainer:
                     "episode": episode,
                     "final_cost": result["final_cost"],
                     "execution_time": result["execution_time"],
-                    "epsilon": selector.epsilon,
+                    "tau": selector.softmax_tau,
                     "q_table_path": self.q_table_path_base,
                     "diagnostics_files": result.get("diagnostics_files", {}),
                 }
                 episode_results.append(episode_result)
                 total_execution_time += result["execution_time"]
 
+                compact_result = self._compact_result(result)
                 if best_result is None or result["final_cost"] < best_result["final_cost"]:
-                    best_result = deepcopy(result)
+                    best_result = compact_result
                     best_result["episode"] = episode
                     best_result["seed"] = seed
 
+                if progress_callback is not None:
+                    progress_callback({
+                        "seed": seed,
+                        "episode": episode,
+                        "episode_result": deepcopy(episode_result),
+                        "best_result": deepcopy(best_result),
+                        "episode_results": deepcopy(episode_results),
+                        "total_execution_time": total_execution_time,
+                    })
+
                 logger.info(
-                    "%s | seed %s/%s | episode %s/%s | best=%.2f | epsilon=%.4f",
+                    "%s | seed %s/%s | episode %s/%s | best=%.2f | tau=%.4f",
                     self.algorithm_label,
                     seed,
                     self.seeds,
                     episode,
                     self.episodes,
                     result["final_cost"],
-                    selector.epsilon,
-                )
+                    selector.softmax_tau,
+            )
+
+        if best_result is None:
+            raise ValueError("No training episodes were executed. Check resume checkpoint compatibility.")
+
+        return TrainingResult(
+            best_result=best_result,
+            episode_results=episode_results,
+            q_table_path=self.q_table_path_base,
+            selector=selector,
+            total_execution_time=total_execution_time,
+        )
+
+    def evaluate(
+        self,
+        selector: Optional[Any] = None,
+        diagnostics_label: Optional[str] = None,
+        tau_override: float = 0.01,
+    ) -> TrainingResult:
+        """Evaluate a fixed policy without updating the Q-table."""
+
+        bootstrap_alns = self.solver_class(self.dataset)
+        if selector is None and not os.path.exists(self.q_table_path_base):
+            raise ValueError(
+                f"Q-table not found for evaluation: {self.q_table_path_base}. "
+                "Please train before testing."
+            )
+
+        if selector is None:
+            selector = self.selector_class(
+                n_destroy=len(bootstrap_alns.destroy_ops),
+                n_repair=len(bootstrap_alns.repair_ops),
+                n_strength=len(bootstrap_alns.destroy_strength),
+                n_states=bootstrap_alns.n_states,
+            )
+            selector.load(self.q_table_path_base)
+            logger.info("Loaded Q-table for evaluation: %s", self.q_table_path_base)
+
+        best_result = None
+        episode_results: list[dict[str, Any]] = []
+        total_execution_time = 0.0
+
+        for seed in range(1, self.seeds + 1):
+            if self.base_seed is not None:
+                combined_seed = int(self.base_seed) + seed * 1009
+                self._set_seeds(combined_seed)
+
+            alns = self.solver_class(
+                dataset=self.dataset,
+                selector=selector,
+                episode=1,
+            )
+            result = alns.solve(
+                iterations=self.iterations,
+                diagnostics_label=diagnostics_label or getattr(self.dataset, "csv_filename", "dataset"),
+                learn=False,
+                selection_tau_override=tau_override,
+            )
+
+            episode_result = {
+                "seed": seed,
+                "episode": 1,
+                "final_cost": result["final_cost"],
+                "execution_time": result["execution_time"],
+                "tau": tau_override,
+                "q_table_path": self.q_table_path_base,
+                "diagnostics_files": result.get("diagnostics_files", {}),
+            }
+            episode_results.append(episode_result)
+            total_execution_time += result["execution_time"]
+
+            if best_result is None or result["final_cost"] < best_result["final_cost"]:
+                best_result = deepcopy(result)
+                best_result["episode"] = 1
+                best_result["seed"] = seed
 
         return TrainingResult(
             best_result=best_result,
@@ -183,4 +299,3 @@ class SarsaTrainer(RLTrainer):
         kwargs.setdefault("algorithm_label", "sarsa")
         kwargs.setdefault("solver_class", ALNS_SARSA)
         super().__init__(*args, **kwargs)
-

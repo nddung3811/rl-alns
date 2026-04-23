@@ -1,8 +1,10 @@
 import csv
+import json
 import math
 import multiprocessing as mp
 import os
 import random
+import re
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -37,27 +39,60 @@ from src.utils.result_writer import write_result_to_csv
 from src.services.training import QLearningTrainer, SarsaTrainer
 
 
-NUM_RUNS = 6
+DEFAULT_TEST_NUM_RUNS = 5
 BASE_SEED = 20260404
 CLASSIC_ATTEMPTS = 1
-RL_TRAINER_SEEDS = 1
-RL_EPISODES = 1
+RL_TRAIN_SEEDS = int(os.environ.get("MAIN_RL_TRAIN_SEEDS", os.environ.get("MAIN_RL_TRAINER_SEEDS", "3")))
+RL_EVAL_SEEDS = int(os.environ.get("MAIN_RL_EVAL_SEEDS", "1"))
+RL_EPISODES = int(os.environ.get("MAIN_RL_EPISODES", "10"))
+RL_EVAL_TAU = float(os.environ.get("MAIN_RL_EVAL_TAU", os.environ.get("MAIN_RL_EVAL_EPSILON", "0.01")))
+RL_RESUME_TRAINING = os.environ.get("MAIN_RESUME_TRAINING", "1").strip().lower() not in {"0", "false", "no"}
+RL_RESUME_MODE = os.environ.get("MAIN_RESUME_MODE", "strict").strip().lower()
+CHECKPOINT_ROOT_DIR = Path(os.environ.get("MAIN_CHECKPOINT_ROOT", os.path.join("results", "training_checkpoints")))
 DEFAULT_DATASETS = [
-    "marine_debris_50_clustered_outliers.csv",
-    "marine_debris_50_clustered_outliers_01.csv",
-    "marine_debris_50_clustered_outliers_02.csv",
     "marine_debris_50_heterogeneous_01.csv",
     "marine_debris_50_heterogeneous_02.csv",
-    "marine_debris_100_clustered_outliers_01.csv",
-    "marine_debris_100_clustered_outliers_02.csv",
-    "marine_debris_100_heterogeneous_01.csv",
-    "marine_debris_100_heterogeneous_02.csv",
-    "marine_debris_200_clustered_outliers_01.csv",
-    "marine_debris_200_clustered_outliers_02.csv",
-    "marine_debris_200_heterogeneous_01.csv",
-    "marine_debris_200_heterogeneous_02.csv",
+    "marine_debris_50_heterogeneous_03.csv",
+    "marine_debris_50_heterogeneous_04.csv",
+    "marine_debris_50_heterogeneous_05.csv",
+    "marine_debris_50_heterogeneous_06.csv",
+    "marine_debris_50_heterogeneous_07.csv",
+    "marine_debris_50_heterogeneous_08.csv",
+    "marine_debris_50_heterogeneous_09.csv",
+    "marine_debris_50_heterogeneous_10.csv",
+    "marine_debris_50_clustered_outliers_01.csv",
+    "marine_debris_50_clustered_outliers_02.csv",
+    "marine_debris_50_clustered_outliers_03.csv",
+    "marine_debris_50_clustered_outliers_04.csv",
+    "marine_debris_50_clustered_outliers_05.csv",
+    "marine_debris_50_clustered_outliers_06.csv",
+    "marine_debris_50_clustered_outliers_07.csv",
 ]
-RUN_MODE = os.environ.get("MAIN_RUN_MODE", "sequential").strip().lower()
+DEFAULT_TRAIN_DATASETS = [
+    "marine_debris_50_heterogeneous_03.csv",
+    "marine_debris_50_heterogeneous_04.csv",
+    "marine_debris_50_heterogeneous_05.csv",
+    "marine_debris_50_heterogeneous_06.csv",
+    "marine_debris_50_heterogeneous_07.csv",
+    "marine_debris_50_heterogeneous_08.csv",
+    "marine_debris_50_heterogeneous_09.csv",
+    "marine_debris_50_heterogeneous_10.csv",
+
+    "marine_debris_50_clustered_outliers_03.csv",
+    "marine_debris_50_clustered_outliers_04.csv",
+    "marine_debris_50_clustered_outliers_05.csv",
+    "marine_debris_50_clustered_outliers_06.csv",
+    "marine_debris_50_clustered_outliers_07.csv",
+
+]
+DEFAULT_TEST_DATASETS = [
+    "marine_debris_50_heterogeneous_05.csv",
+    "marine_debris_50_heterogeneous_06.csv",
+    "marine_debris_50_clustered_outliers_01.csv",
+    "marine_debris_50_clustered_outliers_02.csv",
+]
+RUN_MODE = os.environ.get("MAIN_RUN_MODE", "parallel_by_seed").strip().lower()
+RL_PHASE = os.environ.get("MAIN_RL_PHASE", "train").strip().lower()
 PARALLEL_WORKERS = int(os.environ.get("MAIN_PARALLEL_WORKERS", str(max(1, mp.cpu_count() - 1))))
 RESULTS_ROOT_DIR = os.environ.get(
     "MAIN_RESULTS_ROOT",
@@ -71,12 +106,12 @@ ALGORITHM_SPECS = [
         "runner": "qlearning",
         "class": None,
     },
-    {
-        "name": "ALNS-SARSA",
-        "slug": "alns_sarsa",
-        "runner": "sarsa",
-        "class": ALNS_SARSA,
-    },
+    #{
+    #    "name": "ALNS-SARSA",
+    #    "slug": "alns_sarsa",
+    #    "runner": "sarsa",
+    #    "class": ALNS_SARSA,
+    #},
     {
         "name": "ALNS-Ada",
         "slug": "alns_ada",
@@ -94,6 +129,8 @@ ALGORITHM_BY_NAME = {
     spec["name"]: spec for spec in ALGORITHM_SPECS
 }
 VALID_RUN_MODES = {"sequential", "parallel_by_seed"}
+VALID_RL_PHASES = {"train", "test"}
+VALID_RESUME_MODES = {"strict", "warm_start"}
 
 
 def print_runtime_info():
@@ -105,8 +142,15 @@ def print_runtime_info():
 
 
 def get_target_datasets():
-    raw_value = os.environ.get("MAIN_DATASETS", "").strip()
+    phase_key = "MAIN_TRAIN_DATASETS" if RL_PHASE == "train" else "MAIN_TEST_DATASETS"
+    raw_value = os.environ.get(phase_key, "").strip()
     if not raw_value:
+        raw_value = os.environ.get("MAIN_DATASETS", "").strip()
+    if not raw_value:
+        if RL_PHASE == "train":
+            return DEFAULT_TRAIN_DATASETS[:]
+        if RL_PHASE == "test":
+            return DEFAULT_TEST_DATASETS[:]
         return DEFAULT_DATASETS[:]
 
     return [
@@ -114,6 +158,227 @@ def get_target_datasets():
         for item in raw_value.split(",")
         if item.strip()
     ]
+
+
+def get_rl_q_table_name(dataset_or_name):
+    if isinstance(dataset_or_name, str):
+        csv_filename = dataset_or_name
+    else:
+        csv_filename = getattr(dataset_or_name, "csv_filename", "")
+    base_name = os.path.splitext(os.path.basename(csv_filename))[0]
+    if base_name.startswith("marine_debris_"):
+        base_name = base_name[len("marine_debris_"):]
+    base_name = re.sub(r"_\d{2}$", "", base_name)
+    if not base_name:
+        raise ValueError("Cannot derive RL Q-table name from dataset filename.")
+    return base_name
+
+
+def group_datasets_by_rl_family(dataset_names):
+    grouped = {}
+    for dataset_name in dataset_names:
+        family_name = get_rl_q_table_name(dataset_name)
+        grouped.setdefault(family_name, []).append(dataset_name)
+    return grouped
+
+
+def order_datasets_for_run(dataset_names):
+    ordered = sorted(dataset_names, key=dataset_sort_key)
+    if RL_PHASE != "train":
+        return ordered
+
+    grouped = group_datasets_by_rl_family(ordered)
+    family_names = sorted(grouped.keys())
+    rng = random.Random(BASE_SEED)
+    rng.shuffle(family_names)
+
+    scheduled = []
+    for family_name in family_names:
+        family_datasets = grouped[family_name][:]
+        rng.shuffle(family_datasets)
+        scheduled.extend(family_datasets)
+    return scheduled
+
+
+def get_num_runs():
+    default_runs = 1 if RL_PHASE == "train" else DEFAULT_TEST_NUM_RUNS
+    return int(os.environ.get("MAIN_NUM_RUNS", str(default_runs)))
+
+
+def get_effective_run_mode():
+    if RL_PHASE == "train" and RUN_MODE != "sequential":
+        return "sequential"
+    return RUN_MODE
+
+
+def get_checkpoint_path(algorithm_name, q_table_name):
+    checkpoint_slug = slugify(f"{algorithm_name}_{q_table_name}")
+    return CHECKPOINT_ROOT_DIR / f"{checkpoint_slug}.json"
+
+
+def make_episode_key(dataset_name, run_idx, seed, episode):
+    return f"{dataset_name}|run{run_idx}|seed{seed}|ep{episode}"
+
+
+def make_run_key(dataset_name, run_idx):
+    return f"{dataset_name}|run{run_idx}"
+
+
+def load_training_checkpoint(algorithm_name, q_table_name):
+    checkpoint_path = get_checkpoint_path(algorithm_name, q_table_name)
+    if not checkpoint_path.exists():
+        return {
+            "algorithm": algorithm_name,
+            "q_table_name": q_table_name,
+            "completed_units": [],
+            "completed_runs": {},
+            "partial_runs": {},
+        }
+
+    with open(checkpoint_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    if data.get("algorithm") != algorithm_name or data.get("q_table_name") != q_table_name:
+        raise ValueError(
+            f"Checkpoint mismatch at {checkpoint_path}: "
+            f"expected ({algorithm_name}, {q_table_name}) but found "
+            f"({data.get('algorithm')}, {data.get('q_table_name')})."
+        )
+    data.setdefault("completed_units", [])
+    data.setdefault("completed_runs", {})
+    data.setdefault("partial_runs", {})
+    return data
+
+
+def save_training_checkpoint(algorithm_name, q_table_name, checkpoint_state):
+    checkpoint_path = get_checkpoint_path(algorithm_name, q_table_name)
+    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = dict(checkpoint_state)
+    payload["algorithm"] = algorithm_name
+    payload["q_table_name"] = q_table_name
+    payload["completed_units"] = sorted(set(payload.get("completed_units", [])))
+    with open(checkpoint_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+
+
+def initialize_checkpoint_state(algorithm_name, q_table_name, dataset_names, num_runs):
+    checkpoint_state = load_training_checkpoint(algorithm_name, q_table_name)
+    checkpoint_state["plan"] = {
+        "datasets": list(dataset_names),
+        "num_runs": int(num_runs),
+        "seeds": int(RL_TRAIN_SEEDS),
+        "eval_seeds": int(RL_EVAL_SEEDS),
+        "episodes": int(RL_EPISODES),
+        "resume_mode": RL_RESUME_MODE,
+    }
+    save_training_checkpoint(algorithm_name, q_table_name, checkpoint_state)
+    return checkpoint_state
+
+
+def checkpoint_should_skip_unit(checkpoint_state, dataset_name, run_idx, seed, episode):
+    episode_key = make_episode_key(dataset_name, run_idx, seed, episode)
+    return episode_key in set(checkpoint_state.get("completed_units", []))
+
+
+def get_partial_run_state(checkpoint_state, dataset_name, run_idx):
+    return checkpoint_state.get("partial_runs", {}).get(make_run_key(dataset_name, run_idx))
+
+
+def get_completed_run_data(checkpoint_state, dataset_name, run_idx):
+    return checkpoint_state.get("completed_runs", {}).get(make_run_key(dataset_name, run_idx))
+
+
+def is_run_fully_completed(checkpoint_state, dataset_name, run_idx):
+    for seed in range(1, RL_TRAIN_SEEDS + 1):
+        for episode in range(1, RL_EPISODES + 1):
+            if not checkpoint_should_skip_unit(checkpoint_state, dataset_name, run_idx, seed, episode):
+                return False
+    return True
+
+
+def rebuild_run_data_from_partial_state(dataset_name, algorithm_name, run_idx, dataset, partial_state):
+    result = dict(partial_state["best_result"])
+    result["algorithm_name"] = algorithm_name
+    summary = build_run_summary(dataset_name, dataset, result)
+    cost_history = result.get("cost_history", [])
+    if len(cost_history) > 500:
+        step = max(1, len(cost_history) // 500)
+        downsampled_history = cost_history[::step]
+        if downsampled_history[-1] != cost_history[-1]:
+            downsampled_history.append(cost_history[-1])
+        cost_history = downsampled_history
+
+    return {
+        "dataset_name": dataset_name,
+        "algorithm": algorithm_name,
+        "run_id": run_idx,
+        "seed": stabilize_seed(dataset_name, run_idx),
+        "result": {
+            "algorithm_name": algorithm_name,
+            "initial_solution": [],
+            "final_solution": [],
+            "initial_cost": result["initial_cost"],
+            "final_cost": result["final_cost"],
+            "execution_time": partial_state["total_execution_time"],
+            "final_routes": result.get("final_routes") or [],
+            "cost_history": cost_history,
+        },
+        "summary": summary,
+    }
+
+
+def update_checkpoint_after_episode(
+    algorithm_name,
+    q_table_name,
+    checkpoint_state,
+    dataset_name,
+    run_idx,
+    event,
+):
+    episode_key = make_episode_key(dataset_name, run_idx, event["seed"], event["episode"])
+    completed_units = set(checkpoint_state.get("completed_units", []))
+    completed_units.add(episode_key)
+    checkpoint_state["completed_units"] = sorted(completed_units)
+    checkpoint_state.setdefault("partial_runs", {})[make_run_key(dataset_name, run_idx)] = {
+        "best_result": event["best_result"],
+        "episode_results": event["episode_results"],
+        "total_execution_time": event["total_execution_time"],
+    }
+    save_training_checkpoint(algorithm_name, q_table_name, checkpoint_state)
+
+
+def finalize_checkpoint_run(
+    algorithm_name,
+    q_table_name,
+    checkpoint_state,
+    dataset_name,
+    run_idx,
+    run_data,
+):
+    run_key = make_run_key(dataset_name, run_idx)
+    checkpoint_state.setdefault("completed_runs", {})[run_key] = run_data
+    checkpoint_state.setdefault("partial_runs", {}).pop(run_key, None)
+    save_training_checkpoint(algorithm_name, q_table_name, checkpoint_state)
+
+
+def count_completed_units_for_plan(checkpoint_state, dataset_names, num_runs):
+    completed = 0
+    for dataset_name in dataset_names:
+        for run_idx in range(1, num_runs + 1):
+            for seed in range(1, RL_TRAIN_SEEDS + 1):
+                for episode in range(1, RL_EPISODES + 1):
+                    if checkpoint_should_skip_unit(checkpoint_state, dataset_name, run_idx, seed, episode):
+                        completed += 1
+    return completed
+
+
+def print_training_plan_summary(algorithm_name, q_table_name, dataset_names, num_runs, checkpoint_state):
+    total_solves = len(dataset_names) * num_runs * RL_TRAIN_SEEDS * RL_EPISODES
+    completed_solves = count_completed_units_for_plan(checkpoint_state, dataset_names, num_runs)
+    remaining_solves = max(0, total_solves - completed_solves)
+    print(f"[TRAIN PLAN] algorithm={algorithm_name} | family={q_table_name}")
+    print(f"[TRAIN PLAN] datasets={len(dataset_names)} | runs={num_runs} | seeds={RL_TRAIN_SEEDS} | episodes={RL_EPISODES}")
+    print(f"[TRAIN PLAN] target_solves={total_solves} | completed={completed_solves} | remaining={remaining_solves}")
 
 def print_algorithm_report(algorithm_name, result, summary):
     print(format_algorithm_report(algorithm_name, result, summary))
@@ -170,6 +435,69 @@ def write_per_run_artifacts(run_output_dir, dataset, run_data):
             writer.writeheader()
             writer.writerows(cost_history)
 
+    training_progress = run_data["result"].get("training_progress")
+    if training_progress:
+        progress_csv = dataset_run_dir / "training_progress.csv"
+        fieldnames = [
+            "dataset",
+            "algorithm",
+            "run_id",
+            "seed",
+            "episode",
+            "final_cost",
+            "execution_time",
+            "tau",
+            "q_table_path",
+        ]
+        with open(progress_csv, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            for row in training_progress:
+                writer.writerow({
+                    "dataset": run_data["dataset_name"],
+                    "algorithm": run_data["algorithm"],
+                    "run_id": run_data["run_id"],
+                    "seed": row.get("seed", ""),
+                    "episode": row.get("episode", ""),
+                    "final_cost": row.get("final_cost", ""),
+                    "execution_time": row.get("execution_time", ""),
+                    "tau": row.get("tau", row.get("epsilon", "")),
+                    "q_table_path": row.get("q_table_path", ""),
+                })
+
+        summary_csv = dataset_run_dir / "training_progress_summary.csv"
+        first_cost = training_progress[0]["final_cost"]
+        last_cost = training_progress[-1]["final_cost"]
+        best_cost = min(row["final_cost"] for row in training_progress)
+        improvement_pct = 0.0
+        if first_cost not in (None, 0) and math.isfinite(first_cost):
+            improvement_pct = ((first_cost - best_cost) / abs(first_cost)) * 100.0
+        with open(summary_csv, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(
+                f,
+                fieldnames=[
+                    "dataset",
+                    "algorithm",
+                    "run_id",
+                    "episodes_logged",
+                    "first_cost",
+                    "last_cost",
+                    "best_cost",
+                    "improvement_pct",
+                ],
+            )
+            writer.writeheader()
+            writer.writerow({
+                "dataset": run_data["dataset_name"],
+                "algorithm": run_data["algorithm"],
+                "run_id": run_data["run_id"],
+                "episodes_logged": len(training_progress),
+                "first_cost": first_cost,
+                "last_cost": last_cost,
+                "best_cost": best_cost,
+                "improvement_pct": improvement_pct,
+            })
+
 
 def _run_classic_algorithm(dataset, algorithm_class):
     algo = algorithm_class(dataset)
@@ -199,37 +527,85 @@ def _run_classic_algorithm_with_budget(dataset_name, algorithm_name, dataset, ru
     return best_result
 
 
-def _run_qlearning_algorithm(dataset_name, dataset, run_idx, run_seed):
+def _run_qlearning_algorithm(
+    dataset_name,
+    dataset,
+    run_idx,
+    run_seed,
+    checkpoint_state=None,
+    progress_callback=None,
+    episode_start_callback=None,
+):
+    q_table_name = get_rl_q_table_name(dataset)
     trainer = QLearningTrainer(
         dataset=dataset,
-        q_table_name=f"{dataset_name.replace('.csv', '')}_run{run_idx}",
-        seeds=RL_TRAINER_SEEDS,
-        episodes=RL_EPISODES,
+        q_table_name=q_table_name,
+        seeds=RL_TRAIN_SEEDS if RL_PHASE == "train" else RL_EVAL_SEEDS,
+        episodes=RL_EPISODES if RL_PHASE == "train" else 1,
         iterations=config.ALNS_Q_CONFIG["iterations"],
         base_seed=run_seed,
     )
-    train_output = trainer.train()
-    best_result = dict(train_output.best_result)
-    best_result["execution_time"] = train_output.total_execution_time
+    if RL_PHASE == "train":
+        initial_state = get_partial_run_state(checkpoint_state, dataset_name, run_idx) if checkpoint_state else None
+        output = trainer.train(
+            should_skip=(
+                (lambda seed, episode: checkpoint_should_skip_unit(
+                    checkpoint_state, dataset_name, run_idx, seed, episode
+                ))
+                if checkpoint_state else None
+            ),
+            progress_callback=progress_callback,
+            initial_state=initial_state,
+            episode_start_callback=episode_start_callback,
+        )
+    else:
+        output = trainer.evaluate(tau_override=RL_EVAL_TAU)
+    best_result = dict(output.best_result)
+    best_result["execution_time"] = output.total_execution_time
+    best_result["training_progress"] = list(output.episode_results)
     return best_result
 
 
-def _run_sarsa_algorithm(dataset_name, dataset, run_idx, run_seed):
+def _run_sarsa_algorithm(
+    dataset_name,
+    dataset,
+    run_idx,
+    run_seed,
+    checkpoint_state=None,
+    progress_callback=None,
+    episode_start_callback=None,
+):
+    q_table_name = get_rl_q_table_name(dataset)
     trainer = SarsaTrainer(
         dataset=dataset,
-        q_table_name=f"{dataset_name.replace('.csv', '')}_sarsa_run{run_idx}",
-        seeds=RL_TRAINER_SEEDS,
-        episodes=RL_EPISODES,
+        q_table_name=f"{q_table_name}_sarsa",
+        seeds=RL_TRAIN_SEEDS if RL_PHASE == "train" else RL_EVAL_SEEDS,
+        episodes=RL_EPISODES if RL_PHASE == "train" else 1,
         iterations=config.ALNS_Q_CONFIG["iterations"],
         base_seed=run_seed,
     )
-    train_output = trainer.train()
-    best_result = dict(train_output.best_result)
-    best_result["execution_time"] = train_output.total_execution_time
+    if RL_PHASE == "train":
+        initial_state = get_partial_run_state(checkpoint_state, dataset_name, run_idx) if checkpoint_state else None
+        output = trainer.train(
+            should_skip=(
+                (lambda seed, episode: checkpoint_should_skip_unit(
+                    checkpoint_state, dataset_name, run_idx, seed, episode
+                ))
+                if checkpoint_state else None
+            ),
+            progress_callback=progress_callback,
+            initial_state=initial_state,
+            episode_start_callback=episode_start_callback,
+        )
+    else:
+        output = trainer.evaluate(tau_override=RL_EVAL_TAU)
+    best_result = dict(output.best_result)
+    best_result["execution_time"] = output.total_execution_time
+    best_result["training_progress"] = list(output.episode_results)
     return best_result
 
 
-def execute_single_run(dataset_name, algorithm_name, run_idx):
+def execute_single_run(dataset_name, algorithm_name, run_idx, checkpoint_state=None):
     spec = ALGORITHM_BY_NAME[algorithm_name]
     run_seed = stabilize_seed(dataset_name, run_idx)
 
@@ -237,10 +613,54 @@ def execute_single_run(dataset_name, algorithm_name, run_idx):
     np.random.seed(run_seed % (2**32 - 1))
 
     dataset = MarineDataset(dataset_name)
+    progress_callback = None
+    episode_start_callback = None
+    if RL_PHASE == "train" and checkpoint_state is not None and spec["runner"] in {"qlearning", "sarsa"}:
+        q_table_name = get_rl_q_table_name(dataset)
+        if spec["runner"] == "sarsa":
+            q_table_name = f"{q_table_name}_sarsa"
+
+        def episode_start_callback(seed, episode):
+            print(
+                f"[TRAIN] dataset={dataset_name} | run={run_idx}/{get_num_runs()} | "
+                f"seed={seed}/{RL_TRAIN_SEEDS} | episode={episode}/{RL_EPISODES}"
+            )
+
+        def progress_callback(event):
+            print(
+                f"[DONE] dataset={dataset_name} | run={run_idx} | seed={event['seed']} | "
+                f"episode={event['episode']} | cost={event['episode_result']['final_cost']:.2f} | "
+                f"tau={event['episode_result'].get('tau', event['episode_result'].get('epsilon', 0.0)):.4f}"
+            )
+            update_checkpoint_after_episode(
+                algorithm_name,
+                q_table_name,
+                checkpoint_state,
+                dataset_name,
+                run_idx,
+                event,
+            )
+
     if spec["runner"] == "qlearning":
-        result = _run_qlearning_algorithm(dataset_name, dataset, run_idx, run_seed)
+        result = _run_qlearning_algorithm(
+            dataset_name,
+            dataset,
+            run_idx,
+            run_seed,
+            checkpoint_state=checkpoint_state,
+            progress_callback=progress_callback,
+            episode_start_callback=episode_start_callback,
+        )
     elif spec["runner"] == "sarsa":
-        result = _run_sarsa_algorithm(dataset_name, dataset, run_idx, run_seed)
+        result = _run_sarsa_algorithm(
+            dataset_name,
+            dataset,
+            run_idx,
+            run_seed,
+            checkpoint_state=checkpoint_state,
+            progress_callback=progress_callback,
+            episode_start_callback=episode_start_callback,
+        )
     else:
         result = _run_classic_algorithm_with_budget(
             dataset_name,
@@ -275,6 +695,7 @@ def execute_single_run(dataset_name, algorithm_name, run_idx):
             "execution_time": result["execution_time"],
             "final_routes": result.get("final_routes") or [],
             "cost_history": cost_history,
+            "training_progress": result.get("training_progress") or [],
         },
         "summary": summary,
     }
@@ -298,6 +719,7 @@ def write_master_run_row(master_csv_path, run_data):
 
 
 def summarize_algorithm_runs(dataset_name, dataset, algorithm_name, run_results):
+    run_count = len(run_results)
     feasible_runs = [
         item for item in run_results
         if item["summary"]["feasible"] and math.isfinite(item["result"]["final_cost"])
@@ -331,10 +753,10 @@ def summarize_algorithm_runs(dataset_name, dataset, algorithm_name, run_results)
     feasible_run_count = len(feasible_runs)
 
     print(
-        f"{algorithm_name} summary over {NUM_RUNS} runs: "
+        f"{algorithm_name} summary over {run_count} runs: "
         f"best={best_run['result']['final_cost']:.2f} | "
         f"mean={mean_cost:.2f} | "
-        f"feasible_runs={feasible_run_count}/{NUM_RUNS}"
+        f"feasible_runs={feasible_run_count}/{run_count}"
     )
     print_algorithm_report(
         f"{algorithm_name} Best Run",
@@ -436,17 +858,91 @@ def write_comparison_summary(summary_path, summary_rows):
 
 
 def run_dataset_sequential(dataset_name, dataset, run_output_dir, master_csv_path):
+    num_runs = get_num_runs()
     algorithm_runs = {spec["name"]: [] for spec in ALGORITHM_SPECS}
 
     for spec in ALGORITHM_SPECS:
         algorithm_name = spec["name"]
         print(f"Running {algorithm_name}...")
+        checkpoint_state = None
+        q_table_name = None
+        if RL_PHASE == "train" and RL_RESUME_TRAINING and spec["runner"] in {"qlearning", "sarsa"}:
+            q_table_name = get_rl_q_table_name(dataset)
+            if spec["runner"] == "sarsa":
+                q_table_name = f"{q_table_name}_sarsa"
+            family_datasets = [
+                item for item in get_target_datasets()
+                if get_rl_q_table_name(item) == get_rl_q_table_name(dataset)
+            ]
+            checkpoint_state = initialize_checkpoint_state(
+                algorithm_name,
+                q_table_name,
+                family_datasets,
+                num_runs,
+            )
+            print_training_plan_summary(
+                algorithm_name,
+                q_table_name,
+                family_datasets,
+                num_runs,
+                checkpoint_state,
+            )
 
-        for run_idx in range(1, NUM_RUNS + 1):
+        for run_idx in range(1, num_runs + 1):
             run_seed = stabilize_seed(dataset_name, run_idx)
-            print(f"  Run {run_idx}/{NUM_RUNS} | seed={run_seed}")
+            print(f"  Run {run_idx}/{num_runs} | seed={run_seed}")
 
-            run_data = execute_single_run(dataset_name, algorithm_name, run_idx)
+            cached_run = None
+            if checkpoint_state is not None and RL_RESUME_MODE == "strict":
+                cached_run = get_completed_run_data(checkpoint_state, dataset_name, run_idx)
+                if cached_run is not None and is_run_fully_completed(checkpoint_state, dataset_name, run_idx):
+                    print(f"[RESUME] dataset={dataset_name} | run={run_idx} loaded from completed-run checkpoint cache")
+                    run_data = cached_run
+                elif is_run_fully_completed(checkpoint_state, dataset_name, run_idx):
+                    partial_state = get_partial_run_state(checkpoint_state, dataset_name, run_idx)
+                    if partial_state is None:
+                        raise ValueError(
+                            f"Checkpoint marks {dataset_name} run {run_idx} complete but no partial state is available."
+                        )
+                    print(f"[RESUME] dataset={dataset_name} | run={run_idx} rebuilt from partial checkpoint state")
+                    run_data = rebuild_run_data_from_partial_state(
+                        dataset_name,
+                        algorithm_name,
+                        run_idx,
+                        dataset,
+                        partial_state,
+                    )
+                    finalize_checkpoint_run(
+                        algorithm_name,
+                        q_table_name,
+                        checkpoint_state,
+                        dataset_name,
+                        run_idx,
+                        run_data,
+                    )
+                else:
+                    skipped_units = sum(
+                        1
+                        for seed in range(1, RL_TRAIN_SEEDS + 1)
+                        for episode in range(1, RL_EPISODES + 1)
+                        if checkpoint_should_skip_unit(checkpoint_state, dataset_name, run_idx, seed, episode)
+                    )
+                    if skipped_units:
+                        print(
+                            f"[RESUME] dataset={dataset_name} | run={run_idx} | "
+                            f"skipping {skipped_units}/{RL_TRAIN_SEEDS * RL_EPISODES} completed seed-episode units"
+                        )
+                    run_data = execute_single_run(dataset_name, algorithm_name, run_idx, checkpoint_state=checkpoint_state)
+                    finalize_checkpoint_run(
+                        algorithm_name,
+                        q_table_name,
+                        checkpoint_state,
+                        dataset_name,
+                        run_idx,
+                        run_data,
+                    )
+            else:
+                run_data = execute_single_run(dataset_name, algorithm_name, run_idx)
             write_master_run_row(master_csv_path, run_data)
             write_per_run_artifacts(run_output_dir, dataset, run_data)
             algorithm_runs[algorithm_name].append(run_data)
@@ -463,6 +959,7 @@ def run_dataset_sequential(dataset_name, dataset, run_output_dir, master_csv_pat
 
 def run_dataset_parallel_by_seed(dataset_name, dataset, run_output_dir, master_csv_path):
     import concurrent.futures
+    num_runs = get_num_runs()
     algorithm_runs = {spec["name"]: [] for spec in ALGORITHM_SPECS}
     max_workers = max(1, PARALLEL_WORKERS)
 
@@ -470,7 +967,7 @@ def run_dataset_parallel_by_seed(dataset_name, dataset, run_output_dir, master_c
 
     with ProcessPoolExecutor(max_workers=max_workers) as executor:
         future_map = {}
-        for run_idx in range(1, NUM_RUNS + 1):
+        for run_idx in range(1, num_runs + 1):
             for spec in ALGORITHM_SPECS:
                 future = executor.submit(
                     execute_single_run,
@@ -484,7 +981,7 @@ def run_dataset_parallel_by_seed(dataset_name, dataset, run_output_dir, master_c
             run_idx, algorithm_name = future_map[future]
             run_data = future.result()
             print(
-                f"  Run {run_idx}/{NUM_RUNS} - {algorithm_name} done | "
+                f"  Run {run_idx}/{num_runs} - {algorithm_name} done | "
                 f"cost={run_data['result']['final_cost']:.2f} | "
                 f"time={run_data['result']['execution_time']:.2f}s"
             )
@@ -511,10 +1008,24 @@ def validate_run_mode():
             f"Unsupported MAIN_RUN_MODE='{RUN_MODE}'. "
             f"Expected one of: {valid_modes_txt}"
         )
+    if RL_PHASE not in VALID_RL_PHASES:
+        valid_phases_txt = ", ".join(sorted(VALID_RL_PHASES))
+        raise ValueError(
+            f"Unsupported MAIN_RL_PHASE='{RL_PHASE}'. "
+            f"Expected one of: {valid_phases_txt}"
+        )
+    if RL_RESUME_MODE not in VALID_RESUME_MODES:
+        valid_resume_txt = ", ".join(sorted(VALID_RESUME_MODES))
+        raise ValueError(
+            f"Unsupported MAIN_RESUME_MODE='{RL_RESUME_MODE}'. "
+            f"Expected one of: {valid_resume_txt}"
+        )
 
 
 def main():
     validate_run_mode()
+    num_runs = get_num_runs()
+    effective_run_mode = get_effective_run_mode()
 
     run_output_dir = create_run_output_dir(RESULTS_ROOT_DIR)
     master_csv_path = initialize_csv_file(run_output_dir / "all_runs.csv")
@@ -524,13 +1035,26 @@ def main():
     print("Marine Debris Collection - Comparative ALNS Study")
     print("=" * 60)
     print(f"Run mode: {RUN_MODE}")
+    if effective_run_mode != RUN_MODE:
+        print(f"Effective run mode: {effective_run_mode} (RL training with shared Q-tables requires sequential execution)")
+    print(f"RL phase: {RL_PHASE}")
     print(f"Run output dir: {run_output_dir}")
-    print(f"Runs per algorithm: {NUM_RUNS}")
+    print(f"Runs per algorithm: {num_runs}")
     print(f"Classic attempts per seed: {CLASSIC_ATTEMPTS}")
-    print(f"RL train seeds: {RL_TRAINER_SEEDS} | RL episodes: {RL_EPISODES}")
+    print(f"RL train seeds: {RL_TRAIN_SEEDS} | RL episodes: {RL_EPISODES}")
+    if RL_PHASE == "train":
+        print(f"RL resume: {'on' if RL_RESUME_TRAINING else 'off'} | mode={RL_RESUME_MODE}")
+    if RL_PHASE == "test":
+        print(f"RL eval seeds: {RL_EVAL_SEEDS}")
+        print(f"RL eval tau: {RL_EVAL_TAU}")
 
     target_datasets = get_target_datasets()
-    csv_files = sorted(target_datasets, key=dataset_sort_key)
+    csv_files = order_datasets_for_run(target_datasets)
+    if RL_PHASE == "train":
+        family_groups = group_datasets_by_rl_family(csv_files)
+        print(f"RL training families: {len(family_groups)}")
+        for family_name, family_datasets in sorted(family_groups.items()):
+            print(f"  {family_name}: {', '.join(family_datasets)}")
 
     comparison_rows = []
     all_run_data = []
@@ -549,7 +1073,7 @@ def main():
             f"fleet_count={len(dataset.fleets)}"
         )
 
-        if RUN_MODE == "parallel_by_seed":
+        if effective_run_mode == "parallel_by_seed":
             dataset_summaries, dataset_run_data = run_dataset_parallel_by_seed(
                 csv_file,
                 dataset,

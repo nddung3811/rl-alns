@@ -11,7 +11,7 @@ import time
 import numpy as np
 
 import config
-from src.utils.fitness import solution_is_feasible
+from src.utils.fitness import route_constraint_report, solution_is_feasible
 from src.utils.initialization import construct_initial_solution
 
 from .base_alns import BaseALNS
@@ -38,12 +38,12 @@ class QLearningOperatorSelector:
         n_destroy=4,
         n_repair=4,
         n_strength=3,
-        n_states=54,
+        n_states=72,
         alpha=config.Q_LEARNING_CONFIG.get("alpha", 0.15),
         gamma=config.Q_LEARNING_CONFIG.get("gamma", 0.2),
-        epsilon=config.Q_LEARNING_CONFIG.get("epsilon", 0.2),
-        epsilon_decay=config.Q_LEARNING_CONFIG.get("epsilon_decay", 0.9995),
-        min_epsilon=config.Q_LEARNING_CONFIG.get("min_epsilon", 0.1),
+        softmax_tau=config.Q_LEARNING_CONFIG.get("softmax_tau", config.Q_LEARNING_CONFIG.get("epsilon", 0.2)),
+        tau_decay=config.Q_LEARNING_CONFIG.get("tau_decay", config.Q_LEARNING_CONFIG.get("epsilon_decay", 0.9995)),
+        min_tau=config.Q_LEARNING_CONFIG.get("min_tau", config.Q_LEARNING_CONFIG.get("min_epsilon", 0.1)),
         update_rule="q_learning",
     ):
         self.n_destroy = n_destroy
@@ -53,36 +53,46 @@ class QLearningOperatorSelector:
         self.n_states = n_states
         self.alpha = alpha
         self.gamma = gamma
-        self.epsilon = epsilon
-        self.epsilon_decay = epsilon_decay
-        self.min_epsilon = min_epsilon
+        self.softmax_tau = softmax_tau
+        self.tau_decay = tau_decay
+        self.min_tau = min_tau
         self.update_rule = update_rule
-        self.Q = np.ones((self.n_states, self.n_actions)) * 5.0
+        self.softmax_tau_min = config.Q_LEARNING_CONFIG.get("softmax_tau_min", 0.2)
+        self.softmax_tau_max = config.Q_LEARNING_CONFIG.get("softmax_tau_max", 1.25)
+        self.q_init = config.Q_LEARNING_CONFIG.get("q_init", 1.0)
+        self.Q = np.ones((self.n_states, self.n_actions)) * self.q_init
 
     def save(self, path):
         directory = os.path.dirname(path)
         if directory:
             os.makedirs(directory, exist_ok=True)
-        np.savez(path, Q=self.Q, epsilon=np.array([self.epsilon], dtype=float))
+        np.savez(
+            path,
+            Q=self.Q,
+            softmax_tau=np.array([self.softmax_tau], dtype=float),
+            epsilon=np.array([self.softmax_tau], dtype=float),
+        )
 
     def load(self, path):
         if not os.path.exists(path):
-            self.Q = np.ones((self.n_states, self.n_actions)) * 5.0
+            self.Q = np.ones((self.n_states, self.n_actions)) * self.q_init
             return False
 
         data = np.load(path)
         if "Q" not in data:
-            self.Q = np.ones((self.n_states, self.n_actions)) * 5.0
+            self.Q = np.ones((self.n_states, self.n_actions)) * self.q_init
             return False
 
         q_data = data["Q"]
         if q_data.shape != (self.n_states, self.n_actions):
-            self.Q = np.ones((self.n_states, self.n_actions)) * 5.0
+            self.Q = np.ones((self.n_states, self.n_actions)) * self.q_init
             return False
 
         self.Q = q_data.copy()
-        if "epsilon" in data:
-            self.epsilon = max(self.min_epsilon, float(np.asarray(data["epsilon"]).reshape(-1)[0]))
+        if "softmax_tau" in data:
+            self.softmax_tau = max(self.min_tau, float(np.asarray(data["softmax_tau"]).reshape(-1)[0]))
+        elif "epsilon" in data:
+            self.softmax_tau = max(self.min_tau, float(np.asarray(data["epsilon"]).reshape(-1)[0]))
         return True
 
     def decode_action(self, action_id):
@@ -92,9 +102,9 @@ class QLearningOperatorSelector:
         strength_idx = action_id % self.n_strength
         return destroy_idx, repair_idx, strength_idx
 
-    def select_action(self, state, epsilon_override=None):
-        tau = self.epsilon if epsilon_override is None else float(epsilon_override)
-        tau = max(0.01, tau)
+    def select_action(self, state, tau_override=None):
+        tau = self.softmax_tau if tau_override is None else float(tau_override)
+        tau = min(self.softmax_tau_max, max(self.softmax_tau_min, tau))
         
         q_vals = self.Q[state]
         max_q = np.max(q_vals)
@@ -132,11 +142,11 @@ class QLearningOperatorSelector:
             "new_q": float(self.Q[state, action_id]),
         }
 
-    def decay_epsilon(self):
-        self.epsilon = max(self.min_epsilon, self.epsilon * self.epsilon_decay)
+    def decay_tau(self):
+        self.softmax_tau = max(self.min_tau, self.softmax_tau * self.tau_decay)
 
-    def set_epsilon(self, value):
-        self.epsilon = max(self.min_epsilon, float(value))
+    def set_tau(self, value):
+        self.softmax_tau = max(self.min_tau, float(value))
 
 
 class QLearningDiagnostics:
@@ -198,10 +208,10 @@ class RLBaseALNS(BaseALNS):
         self.episode = episode
         self.best_gap_ratio_bins = [0.05]  # Close, Far
         self.stagnation_bins = config.ALNS_Q_CONFIG["stagnation_bins"]
-        self.n_states = 18
+        self.n_states = 72
         self.destroy_ops = ["random", "shaw", "worst", "neighbor_graph"]
         self.repair_ops = [greedy_insert, regret_insert, smart_regret_insert]
-        self.destroy_strength = [0.15, 0.25, 0.35]
+        self.destroy_strength = [0.15, 0.20, 0.25]
         self.selector = selector or self.selector_class(
             n_destroy=len(self.destroy_ops),
             n_repair=len(self.repair_ops),
@@ -209,9 +219,90 @@ class RLBaseALNS(BaseALNS):
             n_states=self.n_states,
         )
         self.diagnostics = diagnostics
+        self.reject_streak = 0
+        self.infeasible_streak = 0
 
     def initial_solution(self):
         return construct_initial_solution(self.dataset, evaluate_solution)
+
+    def _classify_solution_context(self, solution):
+        report = route_constraint_report(solution.routes, self.dataset)
+        vessels = report["vessels"]
+        max_util = 0.0
+        total_tw_violation = 0.0
+
+        if vessels:
+            max_util = max(v["capacity_utilization_pct"] for v in vessels)
+            total_tw_violation = sum(v["time_window_violation"] for v in vessels)
+
+        if (
+            not report["duplicate_nodes"]
+            and not report["missing_nodes"]
+            and not report["extra_nodes"]
+            and total_tw_violation <= 1e-9
+            and max_util <= 100.0
+        ):
+            feasibility_bin = 0
+        elif (
+            len(report["duplicate_nodes"]) <= 1
+            and len(report["missing_nodes"]) <= 1
+            and len(report["extra_nodes"]) <= 1
+            and total_tw_violation <= 1.0
+            and max_util <= 105.0
+        ):
+            feasibility_bin = 1
+        else:
+            feasibility_bin = 2
+
+        return {
+            "feasibility_bin": feasibility_bin,
+            "report": report,
+        }
+
+    @staticmethod
+    def _constraint_severity(report):
+        vessels = report["vessels"]
+        total_tw_violation = sum(v["time_window_violation"] for v in vessels)
+        max_capacity_over = 0.0
+        for vessel in vessels:
+            max_capacity_over = max(max_capacity_over, max(0.0, vessel["capacity_utilization_pct"] - 100.0))
+        return float(
+            len(report["duplicate_nodes"]) * 50.0
+            + len(report["missing_nodes"]) * 50.0
+            + len(report["extra_nodes"]) * 25.0
+            + total_tw_violation * 10.0
+            + max_capacity_over * 2.0
+        )
+
+    def _accept_candidate(self, current_solution, candidate, temperature, current_context=None, candidate_context=None):
+        current_context = current_context or self._classify_solution_context(current_solution)
+        candidate_context = candidate_context or self._classify_solution_context(candidate)
+
+        current_feasibility = current_context["feasibility_bin"]
+        candidate_feasibility = candidate_context["feasibility_bin"]
+
+        if candidate_feasibility < current_feasibility:
+            return True
+        if candidate_feasibility > current_feasibility:
+            if current_feasibility == 0:
+                return False
+            current_severity = self._constraint_severity(current_context["report"])
+            candidate_severity = self._constraint_severity(candidate_context["report"])
+            if candidate_severity >= current_severity:
+                return False
+            severity_gain = current_severity - candidate_severity
+            probability = math.exp(-max(0.0, 0.5 - severity_gain / 100.0) / max(temperature, 1e-9))
+            return random.random() < probability
+
+        if candidate_feasibility > 0:
+            current_severity = self._constraint_severity(current_context["report"])
+            candidate_severity = self._constraint_severity(candidate_context["report"])
+            if candidate_severity < current_severity:
+                return True
+            if candidate_severity > current_severity:
+                return False
+
+        return self.accept(candidate.cost, current_solution.cost, temperature)
 
     def _compute_state_features(self, solution, progress_ratio=0.0, stagnation_steps=0, best_gap_ratio=0.0, improved_flag=0):
         # s_best_gap: 0 (Close < 0.05), 1 (Far >= 0.05)
@@ -224,12 +315,70 @@ class RLBaseALNS(BaseALNS):
                 s_stagnation = idx
                 break
                 
-        # s_improved: 0 (Reject), 1 (Accept), 2 (Improve)
+        # s_improved: 0 (Reject), 1 (Accept), 2 (Feasible Recovery), 3 (Feasible Improve)
         s_improved = int(improved_flag)
-        
-        # State index logic: 3 * 2 * 3 = 18 states
-        state = (s_stagnation * 6) + (s_best_gap * 3) + s_improved
-        return {"state": int(state)}
+
+        solution_context = self._classify_solution_context(solution)
+        s_feasibility = solution_context["feasibility_bin"]
+
+        # State index logic: 3 * 2 * 3 * 4 = 72 states
+        state = (((s_stagnation * 2) + s_best_gap) * 3 + s_feasibility) * 4 + s_improved
+        return {
+            "state": int(state),
+            "feasibility_bin": s_feasibility,
+        }
+
+    def _compute_reward(
+        self,
+        candidate,
+        old_cost,
+        accepted,
+        candidate_is_feasible,
+        current_is_feasible,
+        improved_best_feasible,
+        prev_best_feasible_cost,
+        stagnation_steps,
+    ):
+        reward_cfg = config.Q_REWARD_CONFIG
+        multiplier = reward_cfg.get("improvement_multiplier", 0.0)
+        improvement_ratio = 0.0
+        if math.isfinite(old_cost) and old_cost > 0:
+            improvement_ratio = max(0.0, (old_cost - candidate.cost) / old_cost)
+
+        if improved_best_feasible:
+            best_improvement_ratio = 0.0
+            if math.isfinite(prev_best_feasible_cost) and prev_best_feasible_cost > 0:
+                best_improvement_ratio = max(
+                    0.0,
+                    (prev_best_feasible_cost - candidate.cost) / prev_best_feasible_cost,
+                )
+            reward = reward_cfg.get("global_best", 8.0) + (best_improvement_ratio * multiplier)
+            improved_flag = 3
+        elif candidate_is_feasible and not current_is_feasible:
+            reward = reward_cfg.get("feasible_recovery", 3.0) + (improvement_ratio * multiplier)
+            improved_flag = 2
+        elif candidate_is_feasible and candidate.cost < old_cost:
+            reward = reward_cfg.get("best_feasible_improved", reward_cfg.get("improved", 1.5))
+            reward += improvement_ratio * multiplier
+            improved_flag = 3
+        elif accepted:
+            if candidate_is_feasible:
+                reward = reward_cfg.get("accepted", 0.2)
+            else:
+                reward = reward_cfg.get("accepted_infeasible", -0.4)
+            improved_flag = 1
+        else:
+            reward = reward_cfg.get("rejected", -0.35)
+            improved_flag = 0
+
+        if not accepted and self.reject_streak >= 3:
+            reward += reward_cfg.get("rejection_streak_penalty", -0.25)
+        if not candidate_is_feasible and self.infeasible_streak >= 3:
+            reward += reward_cfg.get("infeasible_streak_penalty", -0.3)
+        if stagnation_steps >= self.stagnation_bins[-1]:
+            reward += reward_cfg.get("deep_stagnation_penalty", -0.2)
+
+        return float(reward), int(improved_flag)
 
     @staticmethod
     def _best_gap_ratio(current_cost, best_feasible_cost):
@@ -256,7 +405,7 @@ class RLBaseALNS(BaseALNS):
             return bad_edge_removal(solution, self.dataset, q)
         raise ValueError(f"Unknown destroy operator: {op_name}")
 
-    def solve(self, iterations=None, diagnostics_label=None, learn=True, selection_epsilon_override=None):
+    def solve(self, iterations=None, diagnostics_label=None, learn=True, selection_tau_override=None):
         if iterations is None:
             iterations = config.ALNS_Q_CONFIG["iterations"]
         t0 = time.time()
@@ -288,12 +437,13 @@ class RLBaseALNS(BaseALNS):
             old_cost = solution.cost
             prev_best_feasible_cost = best_feasible_cost
             candidate = solution.copy()
+            current_is_feasible = solution_is_feasible(solution.routes, self.dataset)
 
             if pending_selection is not None:
                 selection = pending_selection
                 pending_selection = None
             else:
-                selection = self.selector.select_action(state, epsilon_override=selection_epsilon_override)
+                selection = self.selector.select_action(state, tau_override=selection_tau_override)
 
             action_id = selection["action_id"]
             action_key = (state, action_id)
@@ -307,7 +457,8 @@ class RLBaseALNS(BaseALNS):
             candidate = repair_op(candidate, self.dataset, evaluate_solution, removed)
             evaluate_solution(candidate, self.dataset)
 
-            candidate_is_feasible = solution_is_feasible(candidate.routes, self.dataset)
+            candidate_context = self._classify_solution_context(candidate)
+            candidate_is_feasible = candidate_context["feasibility_bin"] == 0
             improved_best_feasible = False
             if candidate_is_feasible:
                 if candidate.cost < prev_best_feasible_cost:
@@ -318,36 +469,33 @@ class RLBaseALNS(BaseALNS):
                 self._store_elite(elite_pool, candidate)
 
             accepted = False
-            if self.accept(candidate.cost, solution.cost, temperature):
+            current_context = self._classify_solution_context(solution)
+            if self._accept_candidate(
+                solution,
+                candidate,
+                temperature,
+                current_context=current_context,
+                candidate_context=candidate_context,
+            ):
                 solution = candidate
                 accepted = True
 
             if accepted and candidate_is_feasible and candidate.cost <= 1.05 * best_feasible_cost:
                 update_neighbor_graph(self.neighbor_graph, candidate, candidate.cost)
 
-            improvement_ratio = 0.0
-            if math.isfinite(old_cost) and old_cost > 0:
-                improvement_ratio = max(0.0, (old_cost - candidate.cost) / old_cost)
+            self.reject_streak = 0 if accepted else self.reject_streak + 1
+            self.infeasible_streak = 0 if candidate_is_feasible else self.infeasible_streak + 1
 
-            multiplier = config.Q_REWARD_CONFIG.get("improvement_multiplier", 0.0)
-            if improved_best_feasible:
-                best_improvement_ratio = 0.0
-                if math.isfinite(prev_best_feasible_cost) and prev_best_feasible_cost > 0:
-                    best_improvement_ratio = max(0.0, (prev_best_feasible_cost - candidate.cost) / prev_best_feasible_cost)
-                reward = config.Q_REWARD_CONFIG.get("global_best", 5.0) + (best_improvement_ratio * multiplier)
-                improved_flag = 2
-            elif candidate.cost < old_cost and candidate_is_feasible:
-                reward = config.Q_REWARD_CONFIG.get("improved", 1.0) + (improvement_ratio * multiplier)
-                improved_flag = 2
-            elif accepted:
-                if candidate_is_feasible:
-                    reward = config.Q_REWARD_CONFIG.get("accepted", 0.15)
-                else:
-                    reward = config.Q_REWARD_CONFIG.get("unfeasible_accepted", -0.1)
-                improved_flag = 1
-            else:
-                reward = config.Q_REWARD_CONFIG.get("rejected", -0.2)
-                improved_flag = 0
+            reward, improved_flag = self._compute_reward(
+                candidate=candidate,
+                old_cost=old_cost,
+                accepted=accepted,
+                candidate_is_feasible=candidate_is_feasible,
+                current_is_feasible=current_is_feasible,
+                improved_best_feasible=improved_best_feasible,
+                prev_best_feasible_cost=prev_best_feasible_cost,
+                stagnation_steps=iteration - best_iter,
+            )
 
             next_state = self._compute_state_features(
                 solution,
@@ -359,7 +507,7 @@ class RLBaseALNS(BaseALNS):
 
             next_selection = None
             if self.selector.update_rule == "sarsa":
-                next_selection = self.selector.select_action(next_state, epsilon_override=selection_epsilon_override)
+                next_selection = self.selector.select_action(next_state, tau_override=selection_tau_override)
 
             if learn:
                 self.selector.update(
@@ -375,7 +523,7 @@ class RLBaseALNS(BaseALNS):
             self.diagnostics.maybe_record_q_snapshot(iteration, self.selector)
 
             if learn:
-                self.selector.decay_epsilon()
+                self.selector.decay_tau()
 
             state = next_state
             pending_selection = next_selection
@@ -386,7 +534,7 @@ class RLBaseALNS(BaseALNS):
                 if restarted is not None:
                     solution = restarted
                     state = self._compute_state_features(solution)["state"]
-                self.selector.set_epsilon(config.ALNS_Q_CONFIG["restart_epsilon"])
+                self.selector.set_tau(config.ALNS_Q_CONFIG.get("restart_tau", config.ALNS_Q_CONFIG.get("restart_epsilon", 0.15)))
                 temperature = max(temperature, config.ALNS_Q_CONFIG["restart_temperature_floor"])
                 best_iter = iteration
 
@@ -400,6 +548,8 @@ class RLBaseALNS(BaseALNS):
                 "best_cost": best_feasible_cost,
                 "destroy": destroy_name,
                 "repair": repair_op.__name__,
+                "strength": strength,
+                "q": q,
             })
 
             if iteration % 50 == 0:
@@ -411,7 +561,7 @@ class RLBaseALNS(BaseALNS):
 
         if state_action_selection_counts:
             print("\n--- [ALNS-Q Debug Summary] ---")
-            print(f"  Final Epsilon: {self.selector.epsilon:.4f}")
+            print(f"  Final Tau: {self.selector.softmax_tau:.4f}")
             print("  Top 5 Actions Used:")
             action_totals = {}
             for (_, act_id), count in state_action_selection_counts.items():
