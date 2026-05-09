@@ -16,6 +16,7 @@ from src.algorithms.q_learning import ALNS_Q, QLearningOperatorSelector
 from src.algorithms.sarsa import ALNS_SARSA, SARSAOperatorSelector
 
 logger = logging.getLogger(__name__)
+RL_ARTIFACT_TAG = os.environ.get("MAIN_RL_TAG", "").strip()
 
 
 @dataclass
@@ -75,6 +76,10 @@ class RLTrainer:
         if base_name.startswith("marine_debris_"):
             base_name = base_name[len("marine_debris_"):]
         base_name = re.sub(r"_\d{2}$", "", base_name)
+        if RL_ARTIFACT_TAG:
+            safe_tag = re.sub(r"[^a-zA-Z0-9_-]+", "_", RL_ARTIFACT_TAG).strip("_")
+            if safe_tag:
+                base_name = f"{base_name}_{safe_tag}"
         if not base_name:
             raise ValueError(
                 "Cannot infer q_table_name from dataset. Please provide q_table_name explicitly."
@@ -218,7 +223,8 @@ class RLTrainer:
         """Evaluate a fixed policy without updating the Q-table."""
 
         bootstrap_alns = self.solver_class(self.dataset)
-        if selector is None and not os.path.exists(self.q_table_path_base):
+        is_online_eval = bool(getattr(self.solver_class, "online_evaluation", False))
+        if selector is None and not is_online_eval and not os.path.exists(self.q_table_path_base):
             raise ValueError(
                 f"Q-table not found for evaluation: {self.q_table_path_base}. "
                 "Please train before testing."
@@ -231,8 +237,11 @@ class RLTrainer:
                 n_strength=len(bootstrap_alns.destroy_strength),
                 n_states=bootstrap_alns.n_states,
             )
-            selector.load(self.q_table_path_base)
-            logger.info("Loaded Q-table for evaluation: %s", self.q_table_path_base)
+            if os.path.exists(self.q_table_path_base):
+                selector.load(self.q_table_path_base)
+                logger.info("Loaded Q-table for evaluation: %s", self.q_table_path_base)
+            else:
+                logger.info("Starting online evaluation with fresh Q-table: %s", self.q_table_path_base)
 
         best_result = None
         episode_results: list[dict[str, Any]] = []
@@ -248,11 +257,12 @@ class RLTrainer:
                 selector=selector,
                 episode=1,
             )
+            current_tau_override = None if is_online_eval else tau_override
             result = alns.solve(
                 iterations=self.iterations,
                 diagnostics_label=diagnostics_label or getattr(self.dataset, "csv_filename", "dataset"),
-                learn=False,
-                selection_tau_override=tau_override,
+                learn=is_online_eval,
+                selection_tau_override=current_tau_override,
             )
 
             episode_result = {
@@ -271,6 +281,10 @@ class RLTrainer:
                 best_result = deepcopy(result)
                 best_result["episode"] = 1
                 best_result["seed"] = seed
+
+        if is_online_eval:
+            patch_path = self.q_table_path_base.replace(".npz", "_patch1.npz")
+            selector.save(patch_path)
 
         return TrainingResult(
             best_result=best_result,

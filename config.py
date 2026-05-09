@@ -1,4 +1,4 @@
-import os
+﻿import os
 
 RESULTS_ALGORITHM_PARAMS = "results/algorithm_params"
 LIST_NUMBER_OF_VESSELS = [3]
@@ -43,7 +43,7 @@ R = 6373.0
 FUEL_COST_PER_LITER = 1.0
 
 # Critical parameter: fuel consumption rate in liters per ton per kilometer
-# Typical values for medium-sized collection vessels: 0.0004 – 0.0012 L/(ton·km)
+# Typical values for medium-sized collection vessels: 0.0004 ΓÇô 0.0012 L/(ton┬╖km)
 FUEL_CONSUMPTION_RATE = 0.00075
 
 # =============================================================================
@@ -104,11 +104,11 @@ def compute_num_vessels(num_debris: int):
 
     """
     heuristic scaling:
-    khoảng 6–10 điểm / tàu
+    khoß║úng 6ΓÇô10 ─æiß╗âm / t├áu
     """
 
     if num_debris <= 30:
-        return 4
+        return 5
 
     if num_debris <= 60:
         return 8

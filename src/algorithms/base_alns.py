@@ -70,7 +70,35 @@ class BaseALNS(ABC):
         probability = math.exp(-(new_cost - old_cost) / temperature)
         return random.random() < probability
 
+    @staticmethod
+    def _build_original_route_map(solution: Any) -> dict[int, dict[str, Any]]:
+        original_map: dict[int, dict[str, Any]] = {}
+        for route_idx, route in enumerate(solution.routes):
+            for idx, node in enumerate(route):
+                original_map[node] = {
+                    "route": route_idx,
+                    "prev": route[idx - 1] if idx > 0 else None,
+                    "next": route[idx + 1] if idx < len(route) - 1 else None,
+                }
+        return original_map
+
+    def _prepare_repair_context(
+        self,
+        solution_before_destroy: Any,
+        candidate_after_destroy: Any,
+        removed: list[int],
+        destroy_name: str,
+    ) -> None:
+        removed = list(removed or [])
+        original_map = self._build_original_route_map(solution_before_destroy)
+        candidate_after_destroy._removed_context = {
+            node: original_map[node]
+            for node in removed
+            if node in original_map
+        }
+        candidate_after_destroy._destroy_size = len(removed)
+        candidate_after_destroy._destroy_name = destroy_name
+
     @abstractmethod
     def solve(self, iterations: int | None = None, **kwargs: Any) -> dict[str, Any]:
         """Solve one ALNS run."""
-

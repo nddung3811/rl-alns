@@ -8,11 +8,11 @@ np.random.seed(42)
 
 N_DEBRIS = 100
 DISTRIBUTION = "exponential"  # kept for single-run compatibility
-DEBRIS_SIZES = [50, 100, 200]
-DISTRIBUTIONS = [ "clustered_outliers", "heterogeneous", "normal"]#"uniform",, , "exponential"
+DEBRIS_SIZES = [30]
+DISTRIBUTIONS = [ "heterogeneous"]#"uniform",, , "exponential"
 SERVICE_TIME_RANGE = (0.5, 1.5)
 GENERATE_ALL_VARIANTS = True
-TARGET_DEBRIS_SIZE = 50
+TARGET_DEBRIS_SIZE = 30
 TARGET_DISTRIBUTION = "normal"
 MAPS_PER_VARIANT =10
 
@@ -36,27 +36,21 @@ def _safe_radius_km(speed_kmh, work_start, work_end, worst_service_h, safety=0.6
     return float(np.clip(r, 5.0, 120.0))
 
 
-def _safe_total_load_target(total_capacity, fleet_capacities, load_factor, spare_vessel_ratio=1.0):
-    target_total = float(load_factor * total_capacity)
-
-    if fleet_capacities:
-        sorted_caps = sorted(float(c) for c in fleet_capacities)
-        if len(sorted_caps) > 1 and spare_vessel_ratio < 1.0:
-            target_total = min(
-                target_total,
-                spare_vessel_ratio * sum(sorted_caps[1:])
-            )
-
-    return target_total
+def _independent_total_load_target(n_debris_points, distribution):
+    load_cfg = getattr(config, "DATASET_LOAD_CONFIG", {})
+    avg_map = load_cfg.get("target_avg_weight_by_distribution", {})
+    target_avg = float(avg_map.get(distribution, avg_map.get("normal", 3.3)))
+    jitter_pct = float(load_cfg.get("target_total_weight_jitter_pct", 0.0))
+    jitter_scale = 1.0
+    if jitter_pct > 0:
+        jitter_scale = float(np.random.uniform(1.0 - jitter_pct, 1.0 + jitter_pct))
+    return max(1.0, n_debris_points * target_avg * jitter_scale)
 
 
-def scale_weights_by_fleet(
+def scale_weights_to_target(
     records,
-    total_capacity,
+    target_total,
     max_point_capacity,
-    load_factor=0.78,
-    fleet_capacities=None,
-    spare_vessel_ratio=1.0,
 ):
     weights = np.array([
         r["weight(tons)"]
@@ -64,12 +58,6 @@ def scale_weights_by_fleet(
     ], dtype=float)
 
     total_current = float(weights.sum())
-    target_total = _safe_total_load_target(
-        total_capacity=total_capacity,
-        fleet_capacities=fleet_capacities or [],
-        load_factor=load_factor,
-        spare_vessel_ratio=spare_vessel_ratio,
-    )
 
     if total_current <= 0:
         return records
@@ -154,7 +142,7 @@ def generate_points_clustered_outliers(n, center_lat, center_lon, radius_km):
 
     while len(points) < n:
         angle = np.random.uniform(0, 2 * np.pi)
-        r = np.random.uniform(0.72 * radius_km, radius_km)
+        r = np.random.uniform(0.58 * radius_km, 0.82 * radius_km)
         dx = r * cos(angle)
         dy = r * sin(angle)
         dlat, dlon = _km_to_latlon_offset(center_lat, dx, dy)
@@ -215,96 +203,132 @@ def _sample_weight(distribution, idx, n_points):
         return float(np.random.uniform(5.0, config.WEIGHT_RANGE[1]))
 
     return float(np.random.uniform(*config.WEIGHT_RANGE))
-
 def _build_time_window(
     eta,
     service_h,
     work_start,
     work_end,
-    slack_before=.5,
-    slack_after=12.0,
     duration_min=5.0,
     duration_max=9.0,
     buffer_after_service=0.75,
 ):
-    a_low = max(work_start, eta - slack_before)
-    a_high = min(work_end - duration_min, eta + slack_after)
+    tw_width = np.random.uniform(duration_min, duration_max)
 
-    if a_high < a_low:
-        a = max(work_start, min(eta, work_end - duration_min))
-    else:
-        a = float(np.random.uniform(a_low, a_high))
+    asym = np.clip(
+        np.random.normal(0.0, 0.08),
+        -0.20,
+        0.20
+    )
 
-    dur = float(np.random.uniform(duration_min, duration_max))
-    b = a + dur
+    before = tw_width * (0.5 + asym)
+    after = tw_width - before
 
+    a = eta - before
+    b = eta + after
+
+    # Clip to working horizon
+    a = max(work_start, a)
+    b = min(work_end, b)
+
+    # Ensure feasible servicing margin
     min_needed = service_h + buffer_after_service
-    if b - a < min_needed:
-        b = a + min_needed
-
-    if b > work_end:
-        b = work_end
 
     if b - a < min_needed:
-        a = max(work_start, b - min_needed)
+        deficit = min_needed - (b - a)
+
+        if a - deficit >= work_start:
+            a -= deficit
+        else:
+            b = min(work_end, b + deficit)
 
     return round(a, 1), round(b, 1)
 
 
-def _directional_eta_bias(lat, lon, depot_lat, depot_lon):
-    north = lat >= depot_lat
-    east = lon >= depot_lon
-
-    if east and north:
-        return 2.2
-    if east:
-        return 1.4
-    if north:
-        return 0.7
-    return 0.0
+def _eta_from_distance(dist_km, speed_kmh, work_start):
+    """Travel-driven ETA baseline (no deterministic directional phase locking)."""
+    return work_start + dist_km / max(speed_kmh, 1e-9)
 
 
-def _heterogeneous_window_params(
-    dist,
-    radius_km,
-    weight,
-    service,
-    lat,
-    lon,
-    depot_lat,
-    depot_lon,
+def _drift_uncertainty_sigma(dist_km, radius_km, distribution):
+    """
+    Continuous drift uncertainty model.
+
+    Sigma increases smoothly with offshore distance:
+    - coastal debris -> lower uncertainty
+    - offshore debris -> higher uncertainty
+    """
+    drift_cfg = getattr(config, "DATASET_DRIFT_CONFIG", {})
+    base_sigma = float(drift_cfg.get("base_sigma_h", 0.30))
+    offshore_sigma = float(drift_cfg.get("offshore_sigma_h", 1.10))
+    distance_power = float(drift_cfg.get("distance_power", 1.25))
+    sigma_min = float(drift_cfg.get("sigma_min_h", 0.18))
+    sigma_max = float(drift_cfg.get("sigma_max_h", 2.20))
+
+    dist_ratio = float(np.clip(dist_km / max(radius_km, 1.0), 0.0, 1.0))
+    sigma = base_sigma + offshore_sigma * (dist_ratio ** distance_power)
+    sigma *= 0.65
+    sigma = min(sigma, 0.9)
+
+    # Mild distribution-specific scaling, kept weak to avoid artificial phase structure.
+    if distribution == "clustered_outliers":
+        sigma *= 1.08
+    elif distribution == "uniform":
+        sigma *= 0.95
+
+    return float(np.clip(sigma, sigma_min, sigma_max)), dist_ratio
+
+
+def _sample_eta_with_drift(eta_base, sigma_h, work_start, work_end):
+    """ETA = travel-based baseline + stochastic drift noise."""
+    eta = eta_base + np.random.normal(0.0, sigma_h)
+    return float(np.clip(eta, work_start + 0.30, work_end - 0.80))
+
+
+def _validity_window_params(
+    sigma_h,
+    dist_ratio,
+    service_h,
+    weight_tons,
+    distribution,
 ):
-    dist_ratio = dist / max(radius_km, 1.0)
-    eta_bias = _directional_eta_bias(lat, lon, depot_lat, depot_lon)
+    """
+    Build TW parameters around ETA as a validity interval.
 
-    if dist_ratio < 0.30:
-        duration_min = 1.2 + 0.9 * service
-        duration_max = 2.7 + 1.6 * service
-        slack_before = 0.10
-        slack_after = 1.55
-        buffer_after_service = 0.25
-        eta_shift = 0.25 * eta_bias
-    elif dist_ratio < 0.70:
-        duration_min = 1.7 + 1.1 * service
-        duration_max = 3.4 + 2.0 * service
-        slack_before = 0.25
-        slack_after = 2.35 + 0.14 * max(0.0, weight - 3.5)
-        buffer_after_service = 0.40
-        eta_shift = 0.65 + 0.55 * eta_bias
-    else:
-        duration_min = 2.1 + 1.3 * service
-        duration_max = 4.4 + 2.4 * service
-        slack_before = 0.45
-        slack_after = 3.25 + 0.22 * max(0.0, weight - 5.0)
-        buffer_after_service = 0.55
-        eta_shift = 1.15 + 0.75 * eta_bias
+    Design goals:
+    - lower uncertainty -> wider TW
+    - higher uncertainty/offshore -> narrower TW
+    - moderate overlap, constrained but still mobile search space
+    """
+    sigma_min = 0.18
+    sigma_max = 2.20
+    uncertainty_norm = float(np.clip((sigma_h - sigma_min) / (sigma_max - sigma_min), 0.0, 1.0))
+
+    tw_width = 7.2 - 2.0 * uncertainty_norm
+    tw_width += 0.45 * (service_h - 0.8)
+    tw_width -= 0.20 * max(0.0, weight_tons - 4.0)
+    tw_width += np.random.uniform(-0.35, 0.35)
+
+    if distribution in {"heterogeneous", "clustered_outliers"}:
+        tw_width -= 0.08 * dist_ratio
+
+    tw_width = float(np.clip(tw_width, 3.2, 7.2))
+
+    asym = float(np.clip(np.random.normal(0.0, 0.12), -0.25, 0.25))
+    half = 0.5 * tw_width
+    slack_before = max(0.20, half * (1.0 + asym))
+    slack_after = max(0.20, tw_width - slack_before)
+
+    duration_base = 0.65 * tw_width + 1.10 * service_h + 0.05 * max(0.0, weight_tons - 3.0)
+    duration_min = max(service_h + 0.25, duration_base * 0.72)
+    duration_max = max(duration_min + 0.40, min(duration_base * 1.25, tw_width + service_h + 1.40))
+
+    buffer_after_service = float(np.clip(0.35 + 0.25 * (1.0 - uncertainty_norm), 0.30, 0.60))
 
     return {
-        "eta_shift": eta_shift,
-        "duration_min": duration_min,
-        "duration_max": duration_max,
-        "slack_before": slack_before,
-        "slack_after": slack_after,
+        "duration_min": float(np.clip(duration_min, 1.5, 7.0)),
+        "duration_max": float(np.clip(duration_max, 2.0, 9.5)),
+        "slack_before": float(slack_before),
+        "slack_after": float(slack_after),
         "buffer_after_service": buffer_after_service,
     }
 
@@ -378,11 +402,11 @@ def create_marine_debris_dataset(n_debris_points, distribution="uniform", filena
 
     worst_service = float(SERVICE_TIME_RANGE[1])
     if distribution == "uniform":
-        radius_safety = 0.38
+        radius_safety = 0.30
     elif distribution in {"clustered_outliers", "heterogeneous"}:
-        radius_safety = 0.52
+        radius_safety = 0.36
     else:
-        radius_safety = 0.45
+        radius_safety = 0.33
     radius_km = _safe_radius_km(
         speed_kmh,
         work_start,
@@ -430,35 +454,23 @@ def create_marine_debris_dataset(n_debris_points, distribution="uniform", filena
         })
 
     fleet_cfgs = config.select_fleet_by_debris(n_debris_points)
-    total_capacity = sum(f["capacity_tons"] for f in fleet_cfgs)
     max_point_capacity = max(f["capacity_tons"] for f in fleet_cfgs)
-    if distribution == "uniform":
-        load_factor = 0.68
-        spare_vessel_ratio = 1.00
-    elif distribution == "heterogeneous":
-        load_factor = 0.82
-        spare_vessel_ratio = 0.96
-    elif distribution == "clustered_outliers":
-        load_factor = 0.82
-        spare_vessel_ratio = 0.96
-    else:
-        load_factor = 0.70
-        spare_vessel_ratio = 1.00
-    records = scale_weights_by_fleet(
-        records,
-        total_capacity=total_capacity,
-        max_point_capacity=max_point_capacity,
-        load_factor=load_factor,
-        fleet_capacities=[f["capacity_tons"] for f in fleet_cfgs],
-        spare_vessel_ratio=spare_vessel_ratio,
-    )
+    load_cfg = getattr(config, "DATASET_LOAD_CONFIG", {})
+    load_mode = str(load_cfg.get("mode", "independent")).strip().lower()
+    if load_mode == "independent":
+        target_total = _independent_total_load_target(n_debris_points, distribution)
+        records = scale_weights_to_target(
+            records,
+            target_total=target_total,
+            max_point_capacity=max_point_capacity,
+        )
 
     for record in records[1:]:
         lat = float(record["latitude(N)"])
         lon = float(record["longitude(E)"])
         weight = float(record["weight(tons)"])
         base_time = 0.15
-        rate = 0.22
+        rate = 0.16
         noise = np.random.normal(0, 0.15)
 
         service = base_time + rate * weight + noise
@@ -470,66 +482,40 @@ def create_marine_debris_dataset(n_debris_points, distribution="uniform", filena
         )
 
         dist = haversine_km(depot_lat, depot_lon, lat, lon)
-        eta = work_start + dist / speed_kmh
+        eta_base = _eta_from_distance(dist, speed_kmh, work_start)
+        sigma_h, dist_ratio = _drift_uncertainty_sigma(dist, radius_km, distribution)
+        eta = _sample_eta_with_drift(eta_base, sigma_h, work_start, work_end)
 
-        if distribution == "uniform":
-            duration_min = 2.6 + 1.9 * service
-            duration_max = 5.0 + 3.4 * service
-            slack_before = 1.0
-            slack_after = 6.0
-            buffer_after_service = 0.75
-        elif distribution == "clustered_outliers":
-            dist_ratio = dist / max(radius_km, 1.0)
-            if dist_ratio > 0.72:
-                # [FIX]: Outliers previously had very tight slack (slack_after = 1.6), 
-                # which forced multiple dedicated ships to go straight to outliers, causing infeasibility.
-                duration_min = 2.5 + 1.5 * service
-                duration_max = 5.0 + 2.5 * service
-                slack_before = 1.2
-                slack_after = 5.5
-                buffer_after_service = 0.5
-            else:
-                duration_min = 2.4 + 1.6 * service
-                duration_max = 4.8 + 2.8 * service
-                slack_before = 0.5
-                slack_after = 3.5
-                buffer_after_service = 0.55
-        elif distribution == "heterogeneous":
-            params = _heterogeneous_window_params(
-                dist=dist,
-                radius_km=radius_km,
-                weight=weight,
-                service=service,
-                lat=lat,
-                lon=lon,
-                depot_lat=depot_lat,
-                depot_lon=depot_lon,
-            )
-            eta = eta + params["eta_shift"]
-            duration_min = params["duration_min"]
-            duration_max = params["duration_max"]
-            slack_before = params["slack_before"]
-            slack_after = params["slack_after"]
-            buffer_after_service = params["buffer_after_service"]
-        else:
-            duration_min = 2.0 + 1.7 * service
-            duration_max = 4.2 + 2.8 * service
-            slack_before = 0.75
-            slack_after = 4.5
-            buffer_after_service = 0.5
+        # Time window models predicted debris-position validity around ETA.
+        params = _validity_window_params(
+            sigma_h=sigma_h,
+            dist_ratio=dist_ratio,
+            service_h=service,
+            weight_tons=weight,
+            distribution=distribution,
+        )
+        duration_min = params["duration_min"]
+        duration_max = params["duration_max"]
+        slack_before = params["slack_before"]
+        slack_after = params["slack_after"]
+        buffer_after_service = params["buffer_after_service"]
 
         a, b = _build_time_window(
             eta=eta,
             service_h=service,
             work_start=work_start,
             work_end=work_end,
-            slack_before=slack_before,
-            slack_after=slack_after,
             duration_min=duration_min,
             duration_max=duration_max,
             buffer_after_service=buffer_after_service,
         )
+        min_width = 4.0
 
+        if b - a < min_width:
+            mid = (a + b) / 2
+            a = max(work_start, mid - min_width / 2)
+            b = min(work_end, mid + min_width / 2)
+            
         record["time_windows"] = f"[{a:.1f},{b:.1f}]"
         record["collection_time(h)"] = round(float(service), 2)
 

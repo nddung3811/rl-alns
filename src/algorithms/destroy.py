@@ -358,3 +358,87 @@ def neighbor_graph_removal(solution, dataset, graph, q, best_cost):
         remove_node(solution, node)
 
     return removed
+
+
+def temporal_outlier_removal(solution, dataset, q):
+    """
+    Remove nodes that are temporal outliers relative to their route's center.
+    Also prioritizes boundary nodes and shorter routes.
+    """
+    nodes = all_nodes(solution)
+    if not nodes:
+        return []
+
+    # Map nodes to their routes
+    node_to_route_idx = {}
+    for ri, route in enumerate(solution.routes):
+        for node in route:
+            node_to_route_idx[node] = ri
+
+    # Calculate route centers (mean of node centers)
+    route_centers = {}
+    for ri, route in enumerate(solution.routes):
+        if not route:
+            continue
+        centers = [(dataset.tw_start[node] + dataset.tw_end[node]) / 2 for node in route]
+        route_centers[ri] = sum(centers) / len(centers)
+
+    scored_nodes = []
+    for node in nodes:
+        ri = node_to_route_idx.get(node)
+        if ri is None: continue
+        
+        node_center = (dataset.tw_start[node] + dataset.tw_end[node]) / 2
+        route_center = route_centers.get(ri, node_center)
+        
+        # Score calculation: |node_center - route_center| + 5.0 / len(route)
+        route_len = len(solution.routes[ri])
+        score = 2.0*abs(node_center - route_center) + 15.0 / max(1, route_len)
+        scored_nodes.append((node, score))
+
+    if not scored_nodes:
+        return []
+
+    # Handle q as fraction or int
+    n_remove = q
+    if isinstance(q, float) and q <= 1.0:
+        n_remove = max(1, int(q * len(nodes)))
+    else:
+        n_remove = int(q)
+    
+    n_remove = min(n_remove, len(nodes))
+
+    scored_nodes.sort(key=lambda x: x[1], reverse=True)
+    removed = [node for node, _ in scored_nodes[:n_remove]]
+
+    for node in removed:
+        remove_node(solution, node)
+
+    return removed
+
+
+def distance_cluster_removal(solution, dataset, q):
+    """
+    Pick a seed node and remove its q-1 nearest neighbors.
+    """
+    nodes = all_nodes(solution)
+    if not nodes:
+        return []
+
+    q = min(int(q), len(nodes))
+    seed = random.choice(nodes)
+
+    # Calculate distances to seed
+    node_distances = []
+    for node in nodes:
+        dist = dataset.dist_point_to_point(seed, node)
+        node_distances.append((node, dist))
+
+    # Sort by distance and pick q closest
+    node_distances.sort(key=lambda x: x[1])
+    removed = [node for node, _ in node_distances[:q]]
+
+    for node in removed:
+        remove_node(solution, node)
+
+    return removed

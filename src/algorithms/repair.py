@@ -94,7 +94,7 @@ def best_insertion_position(solution, dataset, evaluate, node):
     return best_route, best_pos, best_cost
 
 
-def greedy_insert(solution, dataset, evaluate, removed):
+def greedy_insert(solution, dataset, evaluate, removed, **kwargs):
     for node in removed:
         route_idx, pos, _ = best_insertion_position(
             solution,
@@ -108,7 +108,7 @@ def greedy_insert(solution, dataset, evaluate, removed):
     return solution
 
 
-def regret_insert(solution, dataset, evaluate, removed):
+def regret_insert(solution, dataset, evaluate, removed, **kwargs):
     removed = removed[:]
 
     while removed:
@@ -152,7 +152,7 @@ def regret_insert(solution, dataset, evaluate, removed):
     return solution
 
 
-def noise_insert(solution, dataset, evaluate, removed, noise_level=0.05):
+def noise_insert(solution, dataset, evaluate, removed, noise_level=0.05, **kwargs):
     for node in removed:
         best_score = math.inf
         best_route = None
@@ -182,7 +182,7 @@ def noise_insert(solution, dataset, evaluate, removed, noise_level=0.05):
     return solution
 
 
-def regret3_insert(solution, dataset, evaluate, removed):
+def regret3_insert(solution, dataset, evaluate, removed, **kwargs):
     removed = removed[:]
 
     while removed:
@@ -226,7 +226,7 @@ def regret3_insert(solution, dataset, evaluate, removed):
     return solution
 
 
-def smart_regret_insert(solution, dataset, evaluate, removed):
+def smart_regret_insert(solution, dataset, evaluate, removed, **kwargs):
     removed = list(removed)
 
     while removed:
@@ -271,7 +271,7 @@ def smart_regret_insert(solution, dataset, evaluate, removed):
     return solution
 
 
-def pair_insert(solution, dataset, evaluate, removed):
+def pair_insert(solution, dataset, evaluate, removed, **kwargs):
     if not removed:
         return solution
 
@@ -334,5 +334,343 @@ def pair_insert(solution, dataset, evaluate, removed):
 
         removed.remove(n1)
         removed.remove(n2)
+
+    return solution
+
+def temporal_corridor_regret(
+    partial_solution,
+    dataset,
+    evaluate_solution,
+    removed_nodes,
+    alpha=30.0,
+    beta=20.0,
+    **kwargs
+):
+    """
+    Repair with temporal corridor awareness.
+    Score = insertion_cost + alpha * temporal_mismatch - beta * corridor_density
+    """
+    removed = list(removed_nodes)
+    
+    while removed:
+        best_node = None
+        best_route_idx = None
+        best_pos = None
+        best_regret = -float("inf")
+        
+        for node in removed:
+            scores = []
+            locs = []
+            
+            node_center = (dataset.tw_start[node] + dataset.tw_end[node]) / 2
+            
+            for ri, route in enumerate(partial_solution.routes):
+                # Calculate route temporal center
+                if not route:
+                    route_center = node_center # default to node center if empty
+                else:
+                    centers = [(dataset.tw_start[n] + dataset.tw_end[n]) / 2 for n in route]
+                    route_center = sum(centers) / len(centers)
+                
+                temporal_mismatch = abs(node_center - route_center)
+                corridor_density = len(route)
+                
+                for pos in range(len(route) + 1):
+                    # Base insertion cost
+                    temp = partial_solution.copy()
+                    temp.routes[ri].insert(pos, node)
+                    evaluate_solution(temp, dataset)
+                    
+                    base_cost = temp.cost - partial_solution.cost
+                    
+                    # Score calculation
+                    score = base_cost + alpha * temporal_mismatch - beta * corridor_density
+                    scores.append(score)
+                    locs.append((ri, pos))
+            
+            if not scores:
+                continue
+                
+            sorted_indices = sorted(range(len(scores)), key=lambda i: scores[i])
+            s1 = scores[sorted_indices[0]]
+            s2 = scores[sorted_indices[1]] if len(scores) > 1 else s1 + 1000.0
+            regret = s2 - s1
+            
+            if regret > best_regret:
+                best_regret = regret
+                best_node = node
+                best_route_idx, best_pos = locs[sorted_indices[0]]
+                
+        if best_node is not None:
+            partial_solution.routes[best_route_idx].insert(best_pos, best_node)
+            removed.remove(best_node)
+        else:
+            break
+            
+    return partial_solution
+
+def structural_regret3_insert(
+    solution,
+    dataset,
+    evaluate,
+    removed,
+    original_routes=None,
+    old_edges=None,
+    same_route_penalty_ratio=0.015,
+    edge_rebuild_penalty_ratio=0.006,
+    temporal_penalty_ratio=0.010,
+    **kwargs
+):
+    """
+    Structural Regret-3 Repair
+
+    Goals:
+    - Avoid route snapback
+    - Avoid edge reconstruction
+    - Encourage temporal regrouping
+    - Keep feasibility stable
+    - Maintain controlled diversification
+    """
+
+    removed = list(removed)
+
+    if original_routes is None:
+        original_routes = {}
+
+    if old_edges is None:
+        old_edges = set()
+
+    # -----------------------------------
+    # Dynamic penalty scaling
+    # -----------------------------------
+    base_scale = max(solution.cost, 1.0)
+
+    same_route_penalty = (
+        same_route_penalty_ratio * base_scale
+    )
+
+    edge_rebuild_penalty = (
+        edge_rebuild_penalty_ratio * base_scale
+    )
+
+    temporal_penalty_weight = (
+        temporal_penalty_ratio * base_scale
+    )
+
+    while removed:
+
+        chosen_node = None
+        chosen_route = None
+        chosen_pos = None
+
+        best_regret = -math.inf
+        best_primary_cost = math.inf
+
+        for node in removed:
+
+            candidate_moves = []
+
+            node_tw_center = (
+                dataset.tw_start[node]
+                + dataset.tw_end[node]
+            ) / 2.0
+
+            for route_idx, route in enumerate(solution.routes):
+
+                # -----------------------------------
+                # Route temporal center
+                # -----------------------------------
+                if route:
+                    route_center = sum(
+                        (
+                            dataset.tw_start[n]
+                            + dataset.tw_end[n]
+                        ) / 2.0
+                        for n in route
+                    ) / len(route)
+                else:
+                    route_center = node_tw_center
+
+                temporal_penalty = abs(
+                    node_tw_center - route_center
+                )
+
+                for pos in range(len(route) + 1):
+
+                    temp = solution.copy()
+
+                    temp.routes[route_idx].insert(
+                        pos,
+                        node
+                    )
+
+                    evaluate(temp, dataset)
+
+                    # -----------------------------------
+                    # Reject infeasible
+                    # -----------------------------------
+                    if not math.isfinite(temp.cost):
+                        continue
+
+                    # -----------------------------------
+                    # Base score
+                    # -----------------------------------
+                    score = temp.cost
+
+                    # -----------------------------------
+                    # Feasibility risk
+                    # -----------------------------------
+                    slack_risk, load_risk = _route_risk(
+                        temp.routes[route_idx],
+                        route_idx,
+                        dataset
+                    )
+
+                    score += 250.0 * slack_risk
+                    score += 120.0 * load_risk
+
+                    # -----------------------------------
+                    # Same-route penalty
+                    # -----------------------------------
+                    original_route = original_routes.get(node)
+
+                    if (
+                        original_route is not None
+                        and route_idx == original_route
+                    ):
+                        score += same_route_penalty
+
+                    # -----------------------------------
+                    # Edge reconstruction penalty
+                    # -----------------------------------
+                    prev_node = (
+                        route[pos - 1]
+                        if pos > 0
+                        else None
+                    )
+
+                    next_node = (
+                        route[pos]
+                        if pos < len(route)
+                        else None
+                    )
+
+                    rebuilt_edges = 0
+
+                    if prev_node is not None:
+
+                        if (
+                            (prev_node, node) in old_edges
+                            or (node, prev_node) in old_edges
+                        ):
+                            rebuilt_edges += 1
+
+                    if next_node is not None:
+
+                        if (
+                            (node, next_node) in old_edges
+                            or (next_node, node) in old_edges
+                        ):
+                            rebuilt_edges += 1
+
+                    score += (
+                        rebuilt_edges
+                        * edge_rebuild_penalty
+                    )
+
+                    # -----------------------------------
+                    # Temporal coherence penalty
+                    # -----------------------------------
+                    score += (
+                        temporal_penalty
+                        * temporal_penalty_weight
+                    )
+
+                    candidate_moves.append(
+                        (
+                            score,
+                            temp.cost,
+                            route_idx,
+                            pos
+                        )
+                    )
+
+            if not candidate_moves:
+                continue
+
+            # -----------------------------------
+            # Sort by structural score
+            # -----------------------------------
+            candidate_moves.sort(
+                key=lambda x: x[0]
+            )
+
+            primary = candidate_moves[0][0]
+
+            secondary = (
+                candidate_moves[1][0]
+                if len(candidate_moves) > 1
+                else primary + base_scale
+            )
+
+            third = (
+                candidate_moves[2][0]
+                if len(candidate_moves) > 2
+                else secondary + base_scale
+            )
+
+            # -----------------------------------
+            # Structural Regret-3
+            # -----------------------------------
+            regret = (
+                (secondary + third)
+                - 2.0 * primary
+            )
+
+            # -----------------------------------
+            # Node selection
+            # -----------------------------------
+            if (
+                regret > best_regret
+                or (
+                    math.isclose(
+                        regret,
+                        best_regret
+                    )
+                    and candidate_moves[0][1]
+                    < best_primary_cost
+                )
+            ):
+
+                best_regret = regret
+
+                best_primary_cost = (
+                    candidate_moves[0][1]
+                )
+
+                chosen_node = node
+
+                (
+                    _,
+                    _,
+                    chosen_route,
+                    chosen_pos
+                ) = candidate_moves[0]
+
+        # -----------------------------------
+        # No feasible insertion
+        # -----------------------------------
+        if chosen_node is None:
+            break
+
+        # -----------------------------------
+        # Commit insertion
+        # -----------------------------------
+        solution.routes[chosen_route].insert(
+            chosen_pos,
+            chosen_node
+        )
+
+        removed.remove(chosen_node)
 
     return solution

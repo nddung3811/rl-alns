@@ -24,19 +24,24 @@ def _best_feasible_insertion(solution, dataset, evaluate, node):
     best_feasible = None
     best_fallback = None
 
+    from src.utils.fitness import marine_fitness_routes
+    base_cost = solution.cost if solution.cost is not None else evaluate(solution, dataset)
+
     for route_idx, route in enumerate(solution.routes):
         for pos in range(len(route) + 1):
-            candidate = solution.copy()
-            candidate.routes[route_idx].insert(pos, node)
-            evaluate(candidate, dataset)
-
+            test_route = route[:pos] + [node] + route[pos:]
+            test_routes = list(solution.routes)
+            test_routes[route_idx] = test_route
+            
+            cost = marine_fitness_routes(test_routes, dataset)
+            
             route_is_feasible = is_route_feasible(
-                candidate.routes[route_idx],
+                test_route,
                 dataset.fleets[route_idx],
                 dataset
             )
 
-            move = (candidate.cost, route_idx, pos)
+            move = (cost, route_idx, pos)
             if route_is_feasible:
                 if best_feasible is None or move[0] < best_feasible[0]:
                     best_feasible = move

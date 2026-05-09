@@ -2,7 +2,7 @@ class Solution:
 
     def __init__(self, routes):
 
-        # routes dạng:
+        # routes dang:
         # [
         #   [5,2,9],
         #   [3,7],
@@ -13,6 +13,9 @@ class Solution:
 
         self.cost = None
         self.fleets = None
+        self._removed_context = {}
+        self._destroy_size = 0
+        self._destroy_name = ""
 
     def copy(self):
 
@@ -21,9 +24,12 @@ class Solution:
         s = Solution(new_routes)
 
         s.cost = self.cost
+        s.fleets = self.fleets
+        s._removed_context = dict(getattr(self, "_removed_context", {}))
+        s._destroy_size = int(getattr(self, "_destroy_size", 0))
+        s._destroy_name = str(getattr(self, "_destroy_name", ""))
 
         return s
-
 
     def all_nodes(self):
 
@@ -35,10 +41,8 @@ class Solution:
 
         return nodes
 
-
     def remove_empty_routes(self):
         return None
-
 
     def __str__(self):
 
