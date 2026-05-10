@@ -26,6 +26,20 @@ RESULT_FIELDNAMES = [
     "total_tw_violation_h",
 ]
 
+COMPARISON_SUMMARY_FIELDNAMES = [
+    "scope",
+    "dataset",
+    "algorithm",
+    "runs",
+    "feasible_runs",
+    "best_cost",
+    "mean_cost",
+    "best_execution_time",
+    "mean_execution_time",
+    "mean_avg_capacity_util_pct",
+    "mean_total_tw_violation_h",
+]
+
 
 def _serialize_solution(sol):
     if sol is None:
@@ -166,3 +180,15 @@ def initialize_result_csv(output_file: str = None):
         )
 
     return actual_output_file
+
+
+def write_comparison_summary_csv(summary_path: str, summary_rows: List[Dict[str, object]]) -> None:
+    os.makedirs(
+        os.path.dirname(summary_path) if os.path.dirname(summary_path) else ".",
+        exist_ok=True
+    )
+    with open(summary_path, "w", newline="", encoding="utf-8") as csvfile:
+        writer = csv.DictWriter(csvfile, fieldnames=COMPARISON_SUMMARY_FIELDNAMES)
+        writer.writeheader()
+        for row in summary_rows:
+            writer.writerow({key: row.get(key, "") for key in COMPARISON_SUMMARY_FIELDNAMES})

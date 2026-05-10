@@ -5,7 +5,7 @@ LIST_NUMBER_OF_VESSELS = [3]
 LIST_NUMBER_OF_DEBRIS = [20]
 LIST_DISTRIBUTION = ["exponential"]
 
-DATA_FILE = "data"
+DATA_FILE = "datasets"
 DISTANCE_MATRIX_FILE = "distance"
 OUTPUT_FILE = "results/results_50.csv"
 
@@ -33,6 +33,8 @@ SERVICE_TIME_RANGE = (0.35, 1.6)
 TW_START_MEAN = 7.0
 TW_DURATION_MEAN = 3.5
 TW_JITTER = 2.0
+WORK_START_TIME = 8.0
+WORK_END_TIME = 24.0
 
 # Earth radius in km
 R = 6373.0
@@ -171,6 +173,14 @@ Q_LEARNING_CONFIG = {
     "softmax_tau_max": 1.25,
     "q_init": 1.0,
 }
+
+# Destroy intensity candidates used by classic/adaptive ALNS.
+ALNS_DESTROY_STRENGTHS = [0.10, 0.15, 0.20, 0.25]
+
+DESTROY_Q_MIN_RATIO = 0.10
+DESTROY_Q_MAX_RATIO = 0.18
+DESTROY_Q_MIN_ABS = 5
+DESTROY_Q_MAX_ABS = 9
 
 Q_DIAGNOSTICS_CONFIG = {
     "enabled": True,

@@ -20,9 +20,8 @@ import config
 from config import DATA_FILE
 from src.algorithms import ALNS, ALNS_ada, ALNS_ada_paper
 from src.algorithms.classic import ALNS
-from src.algorithms.q_online_paper import ALNS_Q_OnlinePaper
-from src.algorithms.rl_research import ALNS_RL_Direct, ALNS_RL_Family
-from src.algorithms.sarsa import ALNS_SARSA
+from src.algorithms.rl.online_q import ALNS_RL_OnlinePaperQ
+from src.algorithms.sarsa import ALNS_SARSA, SARSAOperatorSelector
 from src.core.utils import (
     build_run_summary,
     create_run_output_dir,
@@ -38,7 +37,8 @@ from src.utils.data_loader import MarineDataset
 from src.utils.plot_routes import plot_routes
 from src.utils.plot_convergence import plot_comparative_convergence
 from src.utils.result_writer import write_result_to_csv
-from src.services.training import QLearningTrainer, SarsaTrainer
+from src.utils.result_writer import write_comparison_summary_csv
+from src.services.training import RLTrainer
 
 try:
     from src.algorithms.q_lite import ALNS_Q_Lite
@@ -89,41 +89,23 @@ DEFAULT_DATASETS = [
     "marine_debris_50_clustered_outliers_07.csv",
 ]
 DEFAULT_TRAIN_DATASETS = [
-    "marine_debris_50_heterogeneous_03.csv",
-    "marine_debris_50_heterogeneous_04.csv",
-    "marine_debris_50_heterogeneous_05.csv",
-    "marine_debris_50_heterogeneous_08.csv",
-    "marine_debris_50_heterogeneous_09.csv",
-    "marine_debris_50_heterogeneous_10.csv",
-    "marine_debris_70_heterogeneous_03.csv",
-    "marine_debris_70_heterogeneous_04.csv",
-    "marine_debris_70_heterogeneous_07.csv",
-    "marine_debris_70_heterogeneous_08.csv",
-    "marine_debris_70_heterogeneous_09.csv",
-    "marine_debris_70_heterogeneous_10.csv",
-
-    "marine_debris_50_clustered_outliers_03.csv",
-    "marine_debris_50_clustered_outliers_04.csv",
-    "marine_debris_50_clustered_outliers_05.csv",
+    "train/50_clustered/marine_debris_50_clustered_outliers_04.csv",
+    "train/50_clustered/marine_debris_50_clustered_outliers_05.csv",
+    "train/50_clustered/marine_debris_50_clustered_outliers_06.csv",
+    "train/50_clustered/marine_debris_50_clustered_outliers_07.csv",
+    "train/50_clustered/marine_debris_50_clustered_outliers_08.csv",
+    "train/50_clustered/marine_debris_50_clustered_outliers_09.csv",
+    "train/50_clustered/marine_debris_50_clustered_outliers_10.csv",
 ]
 DEFAULT_TEST_DATASETS = [
-    "marine_debris_50_heterogeneous_01.csv",
-    "marine_debris_50_heterogeneous_02.csv",
-    "marine_debris_70_heterogeneous_05.csv",
-    "marine_debris_70_heterogeneous_06.csv",
-    "marine_debris_50_clustered_outliers_01.csv",
-    "marine_debris_50_clustered_outliers_02.csv",
+    "test/50_clustered/marine_debris_50_clustered_outliers_01.csv",
+    "test/50_clustered/marine_debris_50_clustered_outliers_02.csv",
 ]
 DEFAULT_VAL_DATASETS = [
-    "marine_debris_50_heterogeneous_06.csv",
-    "marine_debris_50_heterogeneous_07.csv",
-    "marine_debris_70_heterogeneous_01.csv",
-    "marine_debris_70_heterogeneous_02.csv",
-    "marine_debris_50_clustered_outliers_06.csv",
-    "marine_debris_50_clustered_outliers_07.csv",
+    "val/50_clustered/marine_debris_50_clustered_outliers_03.csv",
 ]
-RUN_MODE = os.environ.get("MAIN_RUN_MODE", "parallel_by_seed").strip().lower()
-RL_PHASE = os.environ.get("MAIN_RL_PHASE", "train").strip().lower()
+RUN_MODE = os.environ.get("MAIN_RUN_MODE", "sequential").strip().lower()
+RL_PHASE = os.environ.get("MAIN_RL_PHASE", "training").strip().lower()
 PARALLEL_WORKERS = int(os.environ.get("MAIN_PARALLEL_WORKERS", str(max(1, mp.cpu_count() - 1))))
 RESULTS_ROOT_DIR = os.environ.get(
     "MAIN_RESULTS_ROOT",
@@ -132,8 +114,8 @@ RESULTS_ROOT_DIR = os.environ.get(
 
 ALGORITHM_SPECS = [
     {
-        "name": "ALNS-Q",
-        "slug": "alns_q",
+        "name": "RL-TrainValTest (ALNS-Q)",
+        "slug": "rl_train_val_test",
         "runner": "qlearning",
         "class": None,
     },
@@ -152,22 +134,10 @@ ALGORITHM_SPECS = [
         #"class": ALNS_SARSA,
     #},
     {
-        "name": "ALNS_Q_OnlinePaper",
-        "slug": "alns_q_online_paper",
+        "name": "RL-Online-Learning",
+        "slug": "rl_online_learning",
         "runner": "qlearning",
-        "class": ALNS_Q_OnlinePaper,
-    },
-    {
-        "name": "ALNS_RL_Family",
-        "slug": "alns_rl_family",
-        "runner": "classic",
-        "class": ALNS_RL_Family,
-    },
-    {
-        "name": "ALNS_RL_Direct",
-        "slug": "alns_rl_direct",
-        "runner": "classic",
-        "class": ALNS_RL_Direct,
+        "class": ALNS_RL_OnlinePaperQ,
     },
     {
         "name": "ALNS-Ada",
@@ -199,8 +169,25 @@ ALGORITHM_BY_NAME = {
     spec["name"]: spec for spec in ALGORITHM_SPECS
 }
 VALID_RUN_MODES = {"sequential", "parallel_by_seed"}
-VALID_RL_PHASES = {"train", "val", "test"}
+VALID_RL_PHASES = {"training", "online", "all"}
 VALID_RESUME_MODES = {"strict", "warm_start"}
+
+
+def normalize_rl_phase(raw_phase):
+    alias_map = {
+        "train": "training",
+        "training": "training",
+        "val": "online",
+        "test": "online",
+        "eval": "online",
+        "evaluate": "online",
+        "online": "online",
+        "all": "all",
+    }
+    return alias_map.get(raw_phase, raw_phase)
+
+
+RL_PHASE = normalize_rl_phase(RL_PHASE)
 
 
 def print_runtime_info():
@@ -214,22 +201,22 @@ def print_runtime_info():
 
 
 def get_target_datasets():
-    if RL_PHASE == "train":
+    if RL_PHASE == "training":
         phase_key = "MAIN_TRAIN_DATASETS"
-    elif RL_PHASE == "val":
-        phase_key = "MAIN_VAL_DATASETS"
+    elif RL_PHASE == "all":
+        phase_key = "MAIN_ALL_DATASETS"
     else:
-        phase_key = "MAIN_TEST_DATASETS"
+        phase_key = "MAIN_ONLINE_DATASETS"
     raw_value = os.environ.get(phase_key, "").strip()
     if not raw_value:
         raw_value = os.environ.get("MAIN_DATASETS", "").strip()
     if not raw_value:
-        if RL_PHASE == "train":
+        if RL_PHASE == "training":
             return DEFAULT_TRAIN_DATASETS[:]
-        if RL_PHASE == "val":
-            return DEFAULT_VAL_DATASETS[:]
-        if RL_PHASE == "test":
-            return DEFAULT_TEST_DATASETS[:]
+        if RL_PHASE == "online":
+            return DEFAULT_VAL_DATASETS[:] + DEFAULT_TEST_DATASETS[:]
+        if RL_PHASE == "all":
+            return DEFAULT_TRAIN_DATASETS[:] + DEFAULT_VAL_DATASETS[:] + DEFAULT_TEST_DATASETS[:]
         return DEFAULT_DATASETS[:]
 
     return [
@@ -308,12 +295,12 @@ def order_datasets_for_run(dataset_names):
 
 
 def get_num_runs():
-    default_runs = 1 if RL_PHASE == "train" else DEFAULT_TEST_NUM_RUNS
+    default_runs = 1 if RL_PHASE == "training" else DEFAULT_TEST_NUM_RUNS
     return int(os.environ.get("MAIN_NUM_RUNS", str(default_runs)))
 
 
 def get_effective_run_mode():
-    if RL_PHASE == "train" and RUN_MODE != "sequential":
+    if RL_PHASE == "training" and RUN_MODE != "sequential":
         return "sequential"
     return RUN_MODE
 
@@ -677,7 +664,7 @@ def write_per_run_artifacts(run_output_dir, dataset, run_data):
 
 def _run_classic_algorithm(dataset, algorithm_class):
     algo = algorithm_class(dataset)
-    iters = RL_TRAIN_ITERATIONS if RL_PHASE == "train" else RL_EVAL_ITERATIONS
+    iters = RL_TRAIN_ITERATIONS if RL_PHASE == "training" else RL_EVAL_ITERATIONS
     return algo.solve(iterations=iters)
 
 
@@ -719,9 +706,9 @@ def _run_qlearning_algorithm(
     trainer_kwargs = {
         "dataset": dataset,
         "q_table_name": q_table_name,
-        "seeds": RL_TRAIN_SEEDS if RL_PHASE == "train" else 1,
-        "episodes": RL_EPISODES if RL_PHASE == "train" else 1,
-        "iterations": RL_TRAIN_ITERATIONS if RL_PHASE == "train" else RL_EVAL_ITERATIONS,
+        "seeds": RL_TRAIN_SEEDS if RL_PHASE == "training" else 1,
+        "episodes": RL_EPISODES if RL_PHASE == "training" else 1,
+        "iterations": RL_TRAIN_ITERATIONS if RL_PHASE == "training" else RL_EVAL_ITERATIONS,
         "base_seed": run_seed,
     }
     if algorithm_class is not None:
@@ -730,8 +717,8 @@ def _run_qlearning_algorithm(
         if hasattr(algorithm_class, 'selector_class'):
             trainer_kwargs["selector_class"] = algorithm_class.selector_class
 
-    trainer = QLearningTrainer(**trainer_kwargs)
-    if RL_PHASE == "train":
+    trainer = RLTrainer(**trainer_kwargs)
+    if RL_PHASE == "training":
         initial_state = get_partial_run_state(checkpoint_state, dataset_name, run_idx) if checkpoint_state else None
         output = trainer.train(
             should_skip=(
@@ -747,7 +734,7 @@ def _run_qlearning_algorithm(
     else:
         output = trainer.evaluate(tau_override=RL_EVAL_TAU)
     best_result = dict(output.best_result)
-    if RL_PHASE == "train":
+    if RL_PHASE == "training":
         best_result["execution_time"] = output.total_execution_time
     else:
         eval_runs = max(1, len(output.episode_results))
@@ -766,15 +753,18 @@ def _run_sarsa_algorithm(
     progress_callback=None,
     episode_start_callback=None,
 ):
-    trainer = SarsaTrainer(
+    trainer = RLTrainer(
         dataset=dataset,
         q_table_name=q_table_name,
-        seeds=RL_TRAIN_SEEDS if RL_PHASE == "train" else 1,
-        episodes=RL_EPISODES if RL_PHASE == "train" else 1,
-        iterations=RL_TRAIN_ITERATIONS if RL_PHASE == "train" else RL_EVAL_ITERATIONS,
+        seeds=RL_TRAIN_SEEDS if RL_PHASE == "training" else 1,
+        episodes=RL_EPISODES if RL_PHASE == "training" else 1,
+        iterations=RL_TRAIN_ITERATIONS if RL_PHASE == "training" else RL_EVAL_ITERATIONS,
         base_seed=run_seed,
+        algorithm_label="sarsa",
+        solver_class=ALNS_SARSA,
+        selector_class=SARSAOperatorSelector,
     )
-    if RL_PHASE == "train":
+    if RL_PHASE == "training":
         initial_state = get_partial_run_state(checkpoint_state, dataset_name, run_idx) if checkpoint_state else None
         output = trainer.train(
             should_skip=(
@@ -790,7 +780,7 @@ def _run_sarsa_algorithm(
     else:
         output = trainer.evaluate(tau_override=RL_EVAL_TAU)
     best_result = dict(output.best_result)
-    if RL_PHASE == "train":
+    if RL_PHASE == "training":
         best_result["execution_time"] = output.total_execution_time
     else:
         eval_runs = max(1, len(output.episode_results))
@@ -813,7 +803,7 @@ def execute_single_run(dataset_name, algorithm_name, run_idx, checkpoint_state=N
     if spec["runner"] in {"qlearning", "sarsa"}:
         q_table_name = get_full_q_table_name(dataset, spec)
 
-    if RL_PHASE == "train" and checkpoint_state is not None and spec["runner"] in {"qlearning", "sarsa"}:
+    if RL_PHASE == "training" and checkpoint_state is not None and spec["runner"] in {"qlearning", "sarsa"}:
 
         def episode_start_callback(seed, episode):
             print(
@@ -1025,28 +1015,7 @@ def build_overall_summary_rows(all_run_data):
 
 
 def write_comparison_summary(summary_path, summary_rows):
-    fieldnames = [
-        "scope",
-        "dataset",
-        "algorithm",
-        "runs",
-        "feasible_runs",
-        "best_cost",
-        "mean_cost",
-        "best_execution_time",
-        "mean_execution_time",
-        "mean_avg_capacity_util_pct",
-        "mean_total_tw_violation_h",
-    ]
-
-    with open(summary_path, "w", newline="", encoding="utf-8") as csvfile:
-        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in summary_rows:
-            writer.writerow({
-                key: row.get(key, "")
-                for key in fieldnames
-            })
+    write_comparison_summary_csv(str(summary_path), summary_rows)
 
 
 def run_dataset_sequential(dataset_name, dataset, run_output_dir, master_csv_path):
@@ -1058,7 +1027,7 @@ def run_dataset_sequential(dataset_name, dataset, run_output_dir, master_csv_pat
         print(f"Running {algorithm_name}...")
         checkpoint_state = None
         q_table_name = None
-        if RL_PHASE == "train" and RL_RESUME_TRAINING and spec["runner"] in {"qlearning", "sarsa"}:
+        if RL_PHASE == "training" and RL_RESUME_TRAINING and spec["runner"] in {"qlearning", "sarsa"}:
             q_table_name = get_full_q_table_name(dataset, spec)
             family_datasets = [
                 item for item in get_target_datasets()
@@ -1213,6 +1182,15 @@ def validate_run_mode():
 
 
 def main():
+    global RL_PHASE
+    if RL_PHASE == "all":
+        print("MAIN_RL_PHASE=all -> running sequential phases: training then online")
+        RL_PHASE = "training"
+        main()
+        RL_PHASE = "online"
+        main()
+        sys.exit(0)
+
     validate_run_mode()
     num_runs = get_num_runs()
     effective_run_mode = get_effective_run_mode()
@@ -1232,16 +1210,16 @@ def main():
     print(f"Runs per algorithm: {num_runs}")
     print(f"Classic attempts per seed: {CLASSIC_ATTEMPTS}")
     print(f"RL train seeds: {RL_TRAIN_SEEDS} | RL episodes: {RL_EPISODES} | RL train iterations: {RL_TRAIN_ITERATIONS}")
-    if RL_PHASE == "train":
+    if RL_PHASE in {"training", "all"}:
         print(f"RL resume: {'on' if RL_RESUME_TRAINING else 'off'} | mode={RL_RESUME_MODE}")
-    if RL_PHASE in {"val", "test"}:
+    if RL_PHASE in {"online", "all"}:
         print(f"RL eval seeds: {RL_EVAL_SEEDS}")
         print(f"RL eval iterations: {RL_EVAL_ITERATIONS}")
         print(f"RL eval tau: {RL_EVAL_TAU}")
 
     target_datasets = get_target_datasets()
     csv_files = order_datasets_for_run(target_datasets)
-    if RL_PHASE == "train":
+    if RL_PHASE in {"training", "all"}:
         family_groups = group_datasets_by_rl_family(csv_files)
         print(f"RL training families: {len(family_groups)}")
         for family_name, family_datasets in sorted(family_groups.items()):
@@ -1304,3 +1282,4 @@ if __name__ == "__main__":
         import traceback
         traceback.print_exc()
         sys.exit(1)
+

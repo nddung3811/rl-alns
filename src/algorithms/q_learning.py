@@ -5,7 +5,7 @@ This file exports the 27-state, 8-action Softmax RL-ALNS.
 
 from __future__ import annotations
 
-from .rl_base import QLearningOperatorSelector, RLBaseALNS
+from .rl.tabular_base import QLearningOperatorSelector, RLBaseALNS
 
 
 class ALNS_Q(RLBaseALNS):

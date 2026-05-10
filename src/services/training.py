@@ -44,7 +44,7 @@ class TrainingResult:
 
 
 class RLTrainer:
-    """Base trainer for RL-based ALNS algorithms."""
+    """Unified trainer for RL-based ALNS algorithms."""
 
     def __init__(
         self,
@@ -201,7 +201,7 @@ class RLTrainer:
                     self.episodes,
                     result["final_cost"],
                     selector.softmax_tau,
-            )
+                )
 
         if best_result is None:
             raise ValueError("No training episodes were executed. Check resume checkpoint compatibility.")
@@ -296,7 +296,7 @@ class RLTrainer:
 
 
 class QLearningTrainer(RLTrainer):
-    """Trainer for Q-Learning based ALNS."""
+    """Backward-compatible alias for RLTrainer with Q-learning defaults."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("selector_class", QLearningOperatorSelector)
@@ -306,7 +306,7 @@ class QLearningTrainer(RLTrainer):
 
 
 class SarsaTrainer(RLTrainer):
-    """Trainer for SARSA-based ALNS."""
+    """Backward-compatible alias for RLTrainer with SARSA defaults."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("selector_class", SARSAOperatorSelector)

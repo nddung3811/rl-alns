@@ -1,5 +1,8 @@
 import math
 import random
+import config
+
+from .repair import _estimate_route_fuel
 
 
 def all_nodes(solution):
@@ -91,13 +94,14 @@ def worst_removal(solution, dataset, evaluate, q):
 def build_relatedness_matrix(dataset):
     n = dataset.n_points
     matrix = [[0.0] * n for _ in range(n)]
+    debris = list(getattr(dataset, "debris_indices", list(range(1, n))))
 
     max_dist = 0.0
     max_tw = 0.0
     max_demand = 0.0
 
-    for i in range(n):
-        for j in range(n):
+    for i in debris:
+        for j in debris:
             if i == j:
                 continue
 
@@ -106,8 +110,8 @@ def build_relatedness_matrix(dataset):
             max_tw = max(max_tw, abs(dataset.tw_start[i] - dataset.tw_start[j]))
             max_demand = max(max_demand, abs(dataset.weights[i] - dataset.weights[j]))
 
-    for i in range(n):
-        for j in range(n):
+    for i in debris:
+        for j in debris:
             if i == j:
                 continue
 
@@ -216,7 +220,7 @@ def time_window_conflict_removal(solution, dataset, q):
         fleet = dataset.fleets[min(route_idx, len(dataset.fleets) - 1)]
         speed = max(fleet["speed_kmh"], 1e-9)
 
-        time = 0.0
+        time = float(getattr(config, "WORK_START_TIME", 8.0))
         prev = "depot"
 
         for node in route:
@@ -249,6 +253,60 @@ def time_window_conflict_removal(solution, dataset, q):
     for node in removed:
         remove_node(solution, node)
 
+    return removed
+
+
+def boundary_removal(solution, dataset, q):
+    nodes_by_route = [set(route) for route in solution.routes]
+    scored = []
+    for route_idx, route in enumerate(solution.routes):
+        if not route:
+            continue
+        other_nodes = set()
+        for rj, nodes in enumerate(nodes_by_route):
+            if rj != route_idx:
+                other_nodes.update(nodes)
+        if not other_nodes:
+            continue
+        for node in route:
+            min_dist = min(dataset.dist_point_to_point(node, other) for other in other_nodes)
+            boundary_score = 1.0 / (min_dist + 1e-6)
+            scored.append((node, boundary_score))
+    if not scored:
+        return []
+    k = min(max(1, int(q)), len(scored))
+    scored.sort(key=lambda x: x[1], reverse=True)
+    removed = [node for node, _ in scored[:k]]
+    for node in removed:
+        remove_node(solution, node)
+    return removed
+
+
+def fuel_marginal_removal(solution, dataset, evaluate, q):
+    total_nodes = len(all_nodes(solution))
+    n_remove = min(max(1, int(q)), total_nodes)
+    if n_remove <= 0:
+        return []
+    removed = []
+    for _ in range(n_remove):
+        best_node = None
+        best_gain = -math.inf
+        for ri, route in enumerate(solution.routes):
+            if not route:
+                continue
+            before = _estimate_route_fuel(route, ri, dataset)
+            for node in route:
+                new_route = [x for x in route if x != node]
+                after = _estimate_route_fuel(new_route, ri, dataset)
+                gain = before - after
+                if gain > best_gain:
+                    best_gain = gain
+                    best_node = node
+        if best_node is None:
+            break
+        remove_node(solution, best_node)
+        evaluate(solution, dataset)
+        removed.append(best_node)
     return removed
 
 

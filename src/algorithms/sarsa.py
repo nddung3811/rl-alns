@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .q_learning import ALNS_Q
-from .rl_base import QLearningOperatorSelector
+from .rl.tabular_base import QLearningOperatorSelector
 
 
 class SARSAOperatorSelector(QLearningOperatorSelector):

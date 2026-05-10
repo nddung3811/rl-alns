@@ -14,7 +14,7 @@ from src.utils.fitness import solution_is_feasible
 from src.utils.initialization import construct_initial_solution
 
 from .base_alns import BaseALNS
-from .destroy import (
+from src.operators.destroy import (
     neighbor_graph_removal,
     random_removal,
     shaw_removal,
@@ -23,7 +23,7 @@ from .destroy import (
     worst_removal,
 )
 from .evaluation import evaluate_solution
-from .repair import greedy_insert, regret_insert, smart_regret_insert
+from src.operators.repair import greedy_insert, regret_insert, smart_regret_insert
 
 
 class ALNS(BaseALNS):

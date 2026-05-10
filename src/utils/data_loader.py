@@ -41,7 +41,8 @@ class MarineDataset:
         # --------------------------------------------------
         # 2. Suy ra distance matrix
         # --------------------------------------------------
-        base_name = os.path.splitext(csv_filename)[0].replace("marine_debris_", "")
+        csv_basename = os.path.basename(csv_filename)
+        base_name = os.path.splitext(csv_basename)[0].replace("marine_debris_", "")
         dist_filename = f"distance_matrix_{base_name}.npy"
         dist_path = os.path.join(config.DISTANCE_MATRIX_FILE, dist_filename)
         if not os.path.exists(dist_path):

@@ -8,7 +8,8 @@ import numpy as np
 sys.path.append(os.getcwd())
 
 from src.utils.data_loader import MarineDataset
-from src.algorithms.rl_base import RLBaseALNS, QLearningOperatorSelector
+from src.algorithms.rl.tabular_base import RLBaseALNS, QLearningOperatorSelector
+from src.algorithms.rl.operator_utils import curated_actions
 
 
 class MixedPolicySelector(QLearningOperatorSelector):
@@ -71,7 +72,7 @@ def collect_data(round_num, mix_ratios):
     buffer = []
     
     # Load base Q-table if round > 1
-    base_selector = QLearningOperatorSelector(n_states=9, n_actions=20)
+    base_selector = QLearningOperatorSelector(n_states=9, n_actions=len(curated_actions()))
     if round_num > 1:
         q_path = f"data/models/dagger_round_{round_num-1}_q.npz"
         if os.path.exists(q_path):
@@ -104,8 +105,18 @@ def collect_data(round_num, mix_ratios):
     # Save buffer
     os.makedirs("data/buffers", exist_ok=True)
     buffer_path = f"data/buffers/dagger_round_{round_num}.json"
+
+    def _json_default(obj):
+        if isinstance(obj, np.integer):
+            return int(obj)
+        if isinstance(obj, np.floating):
+            return float(obj)
+        if isinstance(obj, np.ndarray):
+            return obj.tolist()
+        raise TypeError(f"Object of type {obj.__class__.__name__} is not JSON serializable")
+
     with open(buffer_path, "w") as f:
-        json.dump(buffer, f)
+        json.dump(buffer, f, default=_json_default)
         
     print(f"\nCollection complete. Saved {len(buffer)} transitions to {buffer_path}")
 

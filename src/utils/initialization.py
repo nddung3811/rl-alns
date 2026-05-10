@@ -86,7 +86,7 @@ def _construct_feasibility_first_solution(dataset, evaluate, seed_order, remaini
 
 def construct_initial_solution(dataset, evaluate):
     from src.algorithms.solution import Solution
-    from src.algorithms.repair import smart_regret_insert
+    from src.operators.repair import smart_regret_insert
     from src.utils.fitness import solution_is_feasible
 
     nodes = list(dataset.debris_indices)

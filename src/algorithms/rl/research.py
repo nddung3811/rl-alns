@@ -20,8 +20,8 @@ import numpy as np
 from src.utils.fitness import solution_is_feasible
 from src.utils.initialization import construct_initial_solution
 
-from .base_alns import BaseALNS
-from .destroy import (
+from ..base_alns import BaseALNS
+from src.operators.destroy import (
     neighbor_graph_removal,
     random_removal,
     shaw_removal,
@@ -30,8 +30,8 @@ from .destroy import (
     update_neighbor_graph,
     worst_removal,
 )
-from .evaluation import evaluate_solution
-from .repair import regret_insert, smart_regret_insert, temporal_corridor_regret
+from ..evaluation import evaluate_solution
+from src.operators.repair import regret_insert, smart_regret_insert, temporal_corridor_regret
 
 
 def _route_map(routes: list[list[int]]) -> dict[int, int]:

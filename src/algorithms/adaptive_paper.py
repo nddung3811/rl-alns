@@ -15,7 +15,7 @@ from src.utils.fitness import route_constraint_report, solution_is_feasible
 from src.utils.initialization import construct_initial_solution
 
 from .base_alns import BaseALNS
-from .destroy import (
+from src.operators.destroy import (
     neighbor_graph_removal,
     random_removal,
     shaw_removal,
@@ -24,8 +24,8 @@ from .destroy import (
     update_neighbor_graph,
 )
 from .evaluation import evaluate_solution
-from .repair import greedy_insert, regret_insert, smart_regret_insert
-from .q_online_paper import OnlineQLearningSelector, OnlineQConfig
+from src.operators.repair import greedy_insert, regret_insert, smart_regret_insert
+from .rl.online_q import OnlineQLearningSelector, OnlineQConfig
 
 
 class ALNS_ada_paper(BaseALNS):

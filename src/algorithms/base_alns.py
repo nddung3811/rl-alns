@@ -15,7 +15,7 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from .destroy import build_relatedness_matrix
+from src.operators.destroy import build_relatedness_matrix
 
 
 class BaseALNS(ABC):

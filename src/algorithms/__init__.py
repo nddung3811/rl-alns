@@ -5,8 +5,8 @@ from .adaptive_paper import ALNS_ada_paper
 from .base_alns import BaseALNS
 from .classic import ALNS
 from .q_learning import ALNS_Q, QLearningOperatorSelector
-from .rl_research import ALNS_RL_Direct, ALNS_RL_Family
-from .rl_base import QLearningDiagnostics
+from .rl import ALNS_RL_Direct, ALNS_RL_Family
+from .rl import QLearningDiagnostics
 from .sarsa import ALNS_SARSA, SARSAOperatorSelector
 
 try:

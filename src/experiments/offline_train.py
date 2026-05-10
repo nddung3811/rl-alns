@@ -6,8 +6,8 @@ import numpy as np
 
 sys.path.append(os.getcwd())
 
-from src.algorithms.rl_base import QLearningOperatorSelector
-from src.algorithms.rl_base import RLBaseALNS
+from src.algorithms.rl.tabular_base import QLearningOperatorSelector
+from src.algorithms.rl.tabular_base import RLBaseALNS
 from src.utils.data_loader import MarineDataset
 
 class PrioritizedReplayBuffer:

@@ -1,5 +1,7 @@
 import math
 import random
+import config
+from .scales import get_operator_scales
 
 
 def insertion_cost(solution, dataset, evaluate, node, route_idx, pos):
@@ -22,7 +24,7 @@ def _route_risk(route, route_idx, dataset):
     speed = max(fleet["speed_kmh"], 1e-9)
     capacity = fleet["capacity_tons"]
 
-    time = 0.0
+    time = float(getattr(config, "WORK_START_TIME", 8.0))
     load = 0.0
     prev = "depot"
     min_slack = math.inf
@@ -404,6 +406,7 @@ def temporal_corridor_regret(
         if best_node is not None:
             partial_solution.routes[best_route_idx].insert(best_pos, best_node)
             removed.remove(best_node)
+            evaluate_solution(partial_solution, dataset)
         else:
             break
             
@@ -416,9 +419,10 @@ def structural_regret3_insert(
     removed,
     original_routes=None,
     old_edges=None,
-    same_route_penalty_ratio=0.015,
-    edge_rebuild_penalty_ratio=0.006,
-    temporal_penalty_ratio=0.010,
+    old_cost=None,
+    same_route_penalty_ratio=0.018,
+    edge_rebuild_penalty_ratio=0.008,
+    temporal_penalty_ratio=0.004,
     **kwargs
 ):
     """
@@ -443,19 +447,14 @@ def structural_regret3_insert(
     # -----------------------------------
     # Dynamic penalty scaling
     # -----------------------------------
-    base_scale = max(solution.cost, 1.0)
-
-    same_route_penalty = (
-        same_route_penalty_ratio * base_scale
-    )
-
-    edge_rebuild_penalty = (
-        edge_rebuild_penalty_ratio * base_scale
-    )
-
-    temporal_penalty_weight = (
-        temporal_penalty_ratio * base_scale
-    )
+    if old_cost is not None and math.isfinite(old_cost):
+        base_scale = max(old_cost, 1.0)
+    else:
+        base_scale = max(solution.cost or 1.0, 1.0)
+    scales = get_operator_scales(dataset, old_cost=base_scale)
+    same_route_penalty = scales["same_route_penalty"] if same_route_penalty_ratio == 0.018 else same_route_penalty_ratio * base_scale
+    edge_rebuild_penalty = scales["edge_rebuild_penalty"] if edge_rebuild_penalty_ratio == 0.008 else edge_rebuild_penalty_ratio * base_scale
+    temporal_penalty_weight = scales["temporal_penalty_weight"] if temporal_penalty_ratio == 0.004 else temporal_penalty_ratio * base_scale
 
     while removed:
 
@@ -526,8 +525,8 @@ def structural_regret3_insert(
                         dataset
                     )
 
-                    score += 250.0 * slack_risk
-                    score += 120.0 * load_risk
+                    score += scales["slack_risk_weight"] * slack_risk
+                    score += scales["load_risk_weight"] * load_risk
 
                     # -----------------------------------
                     # Same-route penalty
@@ -670,7 +669,79 @@ def structural_regret3_insert(
             chosen_pos,
             chosen_node
         )
+        evaluate(solution, dataset)
 
         removed.remove(chosen_node)
 
+    return solution
+
+
+def _estimate_route_fuel(route, route_idx, dataset):
+    if route_idx >= len(dataset.fleets):
+        return math.inf
+    fleet = dataset.fleets[route_idx]
+    speed = max(fleet["speed_kmh"], 1e-9)
+    light_displacement = fleet["light_displacement_tons"]
+    beta = config.FUEL_CONSUMPTION_RATE
+    fuel = 0.0
+    load = 0.0
+    prev = "depot"
+    for node in route:
+        if prev == "depot":
+            dist = dataset.dist_depot_to_point(node)
+        else:
+            dist = dataset.dist_point_to_point(prev, node)
+        fuel += beta * dist * (light_displacement + load)
+        load += dataset.weights[node]
+        prev = node
+    if route:
+        dist_back = dataset.dist_point_to_depot(route[-1])
+        fuel += beta * dist_back * (light_displacement + load)
+    return fuel
+
+
+def fuel_regret_insert(solution, dataset, evaluate, removed, old_cost=None, **kwargs):
+    scales = get_operator_scales(dataset, old_cost=old_cost if old_cost is not None else solution.cost)
+    removed = list(removed)
+    while removed:
+        best_node = None
+        best_route = None
+        best_pos = None
+        best_regret = -math.inf
+        best_score = math.inf
+        for node in removed:
+            scored = []
+            for route_idx, route in enumerate(solution.routes):
+                base_fuel = _estimate_route_fuel(route, route_idx, dataset)
+                for pos in range(len(route) + 1):
+                    temp = solution.copy()
+                    temp.routes[route_idx].insert(pos, node)
+                    evaluate(temp, dataset)
+                    new_route = temp.routes[route_idx]
+                    new_fuel = _estimate_route_fuel(new_route, route_idx, dataset)
+                    delta_fuel_liters = new_fuel - base_fuel
+                    delta_fuel_cost = scales["fuel_cost_per_liter"] * delta_fuel_liters
+                    slack_risk, load_risk = _route_risk(new_route, route_idx, dataset)
+                    score = (
+                        delta_fuel_cost
+                        + scales["load_risk_weight"] * load_risk
+                        + scales["slack_risk_weight"] * slack_risk
+                    )
+                    scored.append((score, route_idx, pos))
+            if not scored:
+                continue
+            scored.sort(key=lambda x: x[0])
+            s1 = scored[0][0]
+            s2 = scored[1][0] if len(scored) > 1 else s1 + max(old_cost or 1000.0, 1.0)
+            regret = s2 - s1
+            if regret > best_regret or (math.isclose(regret, best_regret) and s1 < best_score):
+                best_regret = regret
+                best_score = s1
+                best_node = node
+                _, best_route, best_pos = scored[0]
+        if best_node is None:
+            break
+        solution.routes[best_route].insert(best_pos, best_node)
+        removed.remove(best_node)
+        evaluate(solution, dataset)
     return solution
