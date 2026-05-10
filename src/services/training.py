@@ -237,10 +237,10 @@ class RLTrainer:
                 n_strength=len(bootstrap_alns.destroy_strength),
                 n_states=bootstrap_alns.n_states,
             )
-            if os.path.exists(self.q_table_path_base):
+            if (not is_online_eval) and os.path.exists(self.q_table_path_base) and hasattr(selector, "load"):
                 selector.load(self.q_table_path_base)
                 logger.info("Loaded Q-table for evaluation: %s", self.q_table_path_base)
-            else:
+            elif not is_online_eval:
                 logger.info("Starting online evaluation with fresh Q-table: %s", self.q_table_path_base)
 
         best_result = None
@@ -282,7 +282,7 @@ class RLTrainer:
                 best_result["episode"] = 1
                 best_result["seed"] = seed
 
-        if is_online_eval:
+        if is_online_eval and hasattr(selector, "save"):
             patch_path = self.q_table_path_base.replace(".npz", "_patch1.npz")
             selector.save(patch_path)
 
