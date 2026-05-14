@@ -42,7 +42,7 @@ class Solution:
         return nodes
 
     def remove_empty_routes(self):
-        return None
+        self.routes = [r for r in self.routes if r]
 
     def __str__(self):
 

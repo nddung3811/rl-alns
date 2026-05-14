@@ -19,7 +19,6 @@ matplotlib.use('Agg')
 import config
 from config import DATA_FILE
 from src.algorithms import ALNS, ALNS_ada, ALNS_ada_paper
-from src.algorithms.classic import ALNS
 from src.algorithms.rl.online_q import ALNS_RL_OnlinePaperQ
 from src.algorithms.sarsa import ALNS_SARSA, SARSAOperatorSelector
 from src.core.utils import (
@@ -263,7 +262,7 @@ def group_datasets_by_rl_family(dataset_names):
 
 def order_datasets_for_run(dataset_names):
     ordered = sorted(dataset_names, key=dataset_sort_key)
-    if RL_PHASE != "train":
+    if RL_PHASE != "training":
         return ordered
 
     grouped = group_datasets_by_rl_family(ordered)

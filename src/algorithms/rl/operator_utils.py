@@ -72,6 +72,7 @@ def choose_destroy_q(n_debris):
     q_min = max(2, int(round(config.DESTROY_Q_MIN_RATIO * n_debris)), getattr(config, "DESTROY_Q_MIN_ABS", 5))
     q_max = max(q_min, int(round(config.DESTROY_Q_MAX_RATIO * n_debris)))
     q_max = min(q_max, getattr(config, "DESTROY_Q_MAX_ABS", 9), n_debris)
+    q_max = max(q_min, q_max)
     return random.randint(q_min, q_max)
 
 

@@ -50,9 +50,9 @@ class ALNS_ada_paper(BaseALNS):
                 n_actions=4,
                 alpha=self.q_config.alpha,
                 gamma=self.q_config.gamma,
-                epsilon_start=self.q_config.epsilon_start,
-                epsilon_min=self.q_config.epsilon_min,
-                epsilon_decay=self.q_config.epsilon_decay,
+                softmax_tau=self.q_config.softmax_tau,
+                softmax_tau_min=self.q_config.softmax_tau_min,
+                softmax_tau_decay=self.q_config.softmax_tau_decay,
                 q_init=self.q_config.q_init,
                 q_noise=self.q_config.q_noise,
             )
@@ -294,7 +294,7 @@ class ALNS_ada_paper(BaseALNS):
                 self.neighbor_graph *= 0.995
 
             if iteration >= warmup_steps:
-                self.selector.decay_epsilon()
+                self.selector.decay()
 
             # ------------------------------------------------------------------
             # LOGGING
@@ -330,7 +330,7 @@ class ALNS_ada_paper(BaseALNS):
                 "regime_action": current_regime,
                 "state": window_start_state,
                 "selection_mode": selection_mode,
-                "epsilon": self.selector.epsilon,
+                "epsilon": self.selector.softmax_tau,
                 "destroy_weight": self.destroy_weights[destroy_name],
                 "repair_weight": self.repair_weights[repair_op],
                 "tw_violation": tw_violation,
@@ -342,7 +342,7 @@ class ALNS_ada_paper(BaseALNS):
                 print(
                     f"{iteration} | best={best_feasible_cost:.2f} | "
                     f"Regime={current_regime} | {destroy_name} + {repair_op.__name__} | "
-                    f"eps={self.selector.epsilon:.3f}"
+                    f"tau={self.selector.softmax_tau:.3f}"
                 )
 
         exec_time = time.time() - t0

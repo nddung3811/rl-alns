@@ -120,12 +120,10 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
             return destroy_op(candidate, q)
         return destroy_op(candidate, self.dataset, q)
 
-    def _reward(self, old_cost, candidate_cost, accepted, candidate_feasible, improved_best, improved_global, old_routes, env_routes, removed_count):
+    def _reward(self, old_cost, candidate_cost, accepted, candidate_feasible, improved_best, old_routes, env_routes, removed_count):
         delta = (old_cost - candidate_cost) / max(abs(old_cost), 1e-9)
         reward = float(np.clip(25.0 * delta, -2.0, 2.0))
         if candidate_feasible and improved_best:
-            reward += 4.0
-        if candidate_feasible and improved_global:
             reward += 8.0
         if accepted and candidate_feasible:
             reward += 0.2
@@ -154,7 +152,6 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
 
         best_feasible_solution = solution.copy() if solution_is_feasible(solution.routes, self.dataset) else None
         best_feasible_cost = solution.cost if best_feasible_solution is not None else float("inf")
-        global_best_cost = best_feasible_cost
         current_feasible = best_feasible_solution is not None
         elite_pool = []
         if current_feasible:
@@ -196,15 +193,11 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                 candidate_feasible = solution_is_feasible(candidate.routes, self.dataset)
 
                 improved_best = False
-                improved_global = False
                 if candidate_feasible and candidate.cost < best_feasible_cost:
                     best_feasible_solution = candidate.copy()
                     best_feasible_cost = candidate.cost
                     best_iter = iteration
                     improved_best = True
-                if candidate_feasible and candidate.cost < global_best_cost:
-                    global_best_cost = candidate.cost
-                    improved_global = True
 
                 if candidate_feasible and not current_feasible:
                     accepted = True
@@ -221,12 +214,13 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                 else:
                     env_routes = old_routes
 
+                if candidate_feasible:
+                    self._store_elite(elite_pool, candidate)
                 if accepted and candidate_feasible and candidate.cost <= 1.05 * best_feasible_cost:
                     update_neighbor_graph(self.neighbor_graph, candidate, candidate.cost)
-                    self._store_elite(elite_pool, candidate)
 
                 next_state = compute_state(stagnation, old_routes, env_routes)
-                reward = self._reward(old_cost, candidate.cost, accepted, candidate_feasible, improved_best, improved_global, old_routes, env_routes, len(removed))
+                reward = self._reward(old_cost, candidate.cost, accepted, candidate_feasible, improved_best, old_routes, env_routes, len(removed))
                 td_error = self.selector.update(state, action_id, reward, next_state)
                 self.selector.decay()
 
@@ -250,6 +244,16 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
 
                 state = next_state
                 temperature *= cfg.cooling_rate
+
+                if iteration - best_iter >= config.ALNS_Q_CONFIG.get("restart_stagnation", 2000) and elite_pool:
+                    restarted = self._restart_from_elite(elite_pool)
+                    if restarted is not None:
+                        solution = restarted
+                        current_feasible = solution_is_feasible(solution.routes, self.dataset)
+                        state = compute_state(0, solution.routes, solution.routes)
+                    self.selector.softmax_tau = max(self.selector.softmax_tau, 0.8)
+                    temperature = max(temperature, cfg.restart_temperature_floor)
+                    best_iter = iteration
 
         exec_time = time.time() - t0
         if best_feasible_solution is None:

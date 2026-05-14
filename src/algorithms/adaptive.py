@@ -138,7 +138,7 @@ class ALNS_ada(BaseALNS):
             if accepted and candidate_is_feasible and candidate_cost <= 1.05 * best_feasible_cost:
                 update_neighbor_graph(self.neighbor_graph, candidate, candidate_cost)
 
-            reward = 0.5
+            reward = 0.0
             if improved_best_feasible:
                 reward = 8
             elif candidate_is_feasible and candidate_cost < old_cost:

@@ -36,8 +36,6 @@ TW_JITTER = 2.0
 WORK_START_TIME = 8.0
 WORK_END_TIME = 24.0
 
-# Earth radius in km
-R = 6373.0
 
 # =============================================================================
 # Cost parameters (exactly as defined in the paper)
@@ -103,12 +101,6 @@ FLEET_TEMPLATES = [
 
 
 def compute_num_vessels(num_debris: int):
-
-    """
-    heuristic scaling:
-    khoß║úng 6ΓÇô10 ─æiß╗âm / t├áu
-    """
-
     if num_debris <= 30:
         return 5
 

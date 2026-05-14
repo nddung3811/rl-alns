@@ -444,9 +444,8 @@ def structural_regret3_insert(
     if old_edges is None:
         old_edges = set()
 
-    # -----------------------------------
-    # Dynamic penalty scaling
-    # -----------------------------------
+    old_edge_pairs = {(e[1], e[2]) for e in old_edges}
+
     if old_cost is not None and math.isfinite(old_cost):
         base_scale = max(old_cost, 1.0)
     else:
@@ -559,16 +558,16 @@ def structural_regret3_insert(
                     if prev_node is not None:
 
                         if (
-                            (prev_node, node) in old_edges
-                            or (node, prev_node) in old_edges
+                            (prev_node, node) in old_edge_pairs
+                            or (node, prev_node) in old_edge_pairs
                         ):
                             rebuilt_edges += 1
 
                     if next_node is not None:
 
                         if (
-                            (node, next_node) in old_edges
-                            or (next_node, node) in old_edges
+                            (node, next_node) in old_edge_pairs
+                            or (next_node, node) in old_edge_pairs
                         ):
                             rebuilt_edges += 1
 

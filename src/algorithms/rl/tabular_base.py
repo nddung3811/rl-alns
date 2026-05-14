@@ -160,13 +160,11 @@ class RLBaseALNS(BaseALNS):
             return destroy_op(candidate, self.dataset, q) if name != "random_removal" else destroy_op(candidate, q)
         return destroy_op(candidate, q)
 
-    def _compute_reward(self, old_cost, candidate_cost, accepted, candidate_feasible, improved_best_feasible, improved_global_best, old_routes, env_routes, removed_count):
+    def _compute_reward(self, old_cost, candidate_cost, accepted, candidate_feasible, improved_best_feasible, old_routes, env_routes, removed_count):
         reward = 0.0
         delta = (old_cost - candidate_cost) / max(abs(old_cost), 1e-9)
         reward += float(np.clip(25.0 * delta, -2.0, 2.0))
         if candidate_feasible and improved_best_feasible:
-            reward += 4.0
-        if candidate_feasible and improved_global_best:
             reward += 8.0
         if accepted and candidate_feasible:
             reward += 0.2
@@ -206,7 +204,6 @@ class RLBaseALNS(BaseALNS):
             best_feasible_solution = solution.copy()
             best_feasible_cost = solution.cost
             self._store_elite(elite_pool, solution)
-        global_best_cost = best_feasible_cost
         temperature = config.ALNS_Q_CONFIG.get("initial_temperature", 1000.0)
         state = compute_state(0, solution.routes, solution.routes)
 
@@ -259,16 +256,12 @@ class RLBaseALNS(BaseALNS):
             candidate_feasible = solution_is_feasible(candidate.routes, self.dataset)
 
             improved_best_feasible = False
-            improved_global_best = False
             if candidate_feasible:
                 if candidate.cost < prev_best_feasible_cost:
                     best_feasible_solution = candidate.copy()
                     best_feasible_cost = candidate.cost
                     best_iter = iteration
                     improved_best_feasible = True
-                if candidate.cost < global_best_cost:
-                    global_best_cost = candidate.cost
-                    improved_global_best = True
                 self._store_elite(elite_pool, candidate)
 
             if candidate_feasible and not current_feasible:
@@ -290,7 +283,7 @@ class RLBaseALNS(BaseALNS):
                 update_neighbor_graph(self.neighbor_graph, candidate, candidate.cost)
 
             next_state = compute_state(stagnation, old_routes, env_routes)
-            reward = self._compute_reward(old_cost, candidate.cost, accepted, candidate_feasible, improved_best_feasible, improved_global_best, old_routes, env_routes, len(removed))
+            reward = self._compute_reward(old_cost, candidate.cost, accepted, candidate_feasible, improved_best_feasible, old_routes, env_routes, len(removed))
 
             if learn:
                 self.selector.update(state, action_id, reward, next_state)
