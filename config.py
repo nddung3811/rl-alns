@@ -206,4 +206,16 @@ ALNS_Q_CONFIG = {
     "restart_temperature_floor": 250.0,
     "restart_tau": 0.30,
     "stagnation_bins": (400, 2500),
+    "vessel_drop_reward": 3.2,
+    "vessel_increase_penalty": 1.0,
+    "vessel_drop_accept_relax": 0.06,
+    "soft_infeasible_max_steps": 45,
+    "soft_infeasible_tw_hours": 0.50,
+    "soft_infeasible_overload_ratio": 0.03,
+    "reward_clip_low": -6.0,
+    "reward_clip_high": 12.0,
 }
+
+# Bật destroy neighbor_graph sau một phần chặng chạy (0.0 -> bật ngay, 1.0 -> gần cuối mới bật)
+RL_NEIGHBOR_ENABLE_RATIO = 0.30
+RL_PROGRESS_LOG_EVERY = int(os.environ.get("MAIN_RL_PROGRESS_EVERY", "500"))

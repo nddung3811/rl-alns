@@ -10,13 +10,14 @@ from collections import deque
 import numpy as np
 
 import config
-from src.utils.fitness import solution_is_feasible
+from src.utils.fitness import route_constraint_report, solution_is_feasible
 from src.utils.initialization import construct_initial_solution
 
 from ..base_alns import BaseALNS
 from src.operators.destroy import update_neighbor_graph
 from ..evaluation import evaluate_solution
 from .operator_utils import choose_destroy_q, compute_state, curated_actions, edge_diversity, route_edges
+from .operator_utils import neighbor_action_ids, scheduled_neighbor_enabled
 
 
 class QLearningOperatorSelector:
@@ -24,7 +25,7 @@ class QLearningOperatorSelector:
 
     def __init__(
         self,
-        n_states=9,
+        n_states=12,
         n_actions=10,
         alpha=config.Q_LEARNING_CONFIG.get("alpha", 0.1),
         gamma=config.Q_LEARNING_CONFIG.get("gamma", 0.2),
@@ -129,9 +130,10 @@ class RLBaseALNS(BaseALNS):
     def __init__(self, dataset, selector=None, diagnostics=None, episode=1):
         super().__init__(dataset=dataset, elite_size=config.ALNS_Q_CONFIG.get("elite_size", 5))
         self.episode = episode
-        self.n_states = 9
+        self.n_states = 12
         self.actions = curated_actions()
         self.n_actions = len(self.actions)
+        self._neighbor_action_ids = set(neighbor_action_ids(self.actions))
         # Backward compatibility for existing training/evaluation services.
         self.destroy_ops = [a[1] for a in self.actions]
         self.repair_ops = [a[2] for a in self.actions]
@@ -164,6 +166,15 @@ class RLBaseALNS(BaseALNS):
         reward = 0.0
         delta = (old_cost - candidate_cost) / max(abs(old_cost), 1e-9)
         reward += float(np.clip(25.0 * delta, -2.0, 2.0))
+        old_used = sum(1 for r in old_routes if r)
+        new_used = sum(1 for r in env_routes if r)
+        vessel_delta = old_used - new_used
+        vessel_drop_reward = float(config.ALNS_Q_CONFIG.get("vessel_drop_reward", 2.8))
+        vessel_increase_penalty = float(config.ALNS_Q_CONFIG.get("vessel_increase_penalty", 1.0))
+        if vessel_delta > 0:
+            reward += vessel_drop_reward * vessel_delta
+        elif vessel_delta < 0:
+            reward -= vessel_increase_penalty * abs(vessel_delta)
         if candidate_feasible and improved_best_feasible:
             reward += 8.0
         if accepted and candidate_feasible:
@@ -176,11 +187,40 @@ class RLBaseALNS(BaseALNS):
             ediv = edge_diversity(old_routes, env_routes)
             if ediv < 0.05 and removed_count >= 4:
                 reward -= 0.3
-        return float(np.clip(reward, -3.0, 8.0))
+        clip_low = float(config.ALNS_Q_CONFIG.get("reward_clip_low", -6.0))
+        clip_high = float(config.ALNS_Q_CONFIG.get("reward_clip_high", 12.0))
+        return float(np.clip(reward, clip_low, clip_high))
+
+    def _soft_infeasible_metrics(self, routes):
+        report = route_constraint_report(routes, self.dataset)
+        total_over = 0.0
+        total_cap = 0.0
+        total_tw = 0.0
+        for vessel in report["vessels"]:
+            if vessel.get("service_points", 0) <= 0:
+                continue
+            cap = max(0.0, vessel["capacity"])
+            load = vessel["load"]
+            total_over += max(0.0, load - cap)
+            total_cap += cap
+            total_tw += max(0.0, vessel["time_window_violation"])
+        over_ratio = (total_over / max(1e-9, total_cap)) if total_cap > 0 else 1.0
+        return over_ratio, total_tw
+
+    def _is_soft_infeasible_after_drop(self, old_routes, candidate_routes):
+        old_used = sum(1 for r in old_routes if r)
+        new_used = sum(1 for r in candidate_routes if r)
+        if new_used >= old_used:
+            return False
+        over_ratio, tw_hours = self._soft_infeasible_metrics(candidate_routes)
+        max_over = float(config.ALNS_Q_CONFIG.get("soft_infeasible_overload_ratio", 0.02))
+        max_tw = float(config.ALNS_Q_CONFIG.get("soft_infeasible_tw_hours", 0.30))
+        return (over_ratio <= max_over) and (tw_hours <= max_tw)
 
     def solve(self, iterations=None, diagnostics_label=None, learn=True, selection_tau_override=None, **kwargs):
         if iterations is None:
             iterations = config.ALNS_Q_CONFIG.get("iterations", 25000)
+        log_every = max(1, int(getattr(config, "RL_PROGRESS_LOG_EVERY", 500)))
         if learn and self.selector.tau_start > self.selector.tau_min:
             decay = (self.selector.tau_min / self.selector.tau_start) ** (1.0 / max(1, iterations))
             self.selector.tau_decay = decay
@@ -200,12 +240,14 @@ class RLBaseALNS(BaseALNS):
         cost_history = []
         recent_actions = deque(maxlen=50)
         current_feasible = solution_is_feasible(solution.routes, self.dataset)
+        soft_repair_steps = 0
+        soft_anchor = None
         if current_feasible:
             best_feasible_solution = solution.copy()
             best_feasible_cost = solution.cost
             self._store_elite(elite_pool, solution)
         temperature = config.ALNS_Q_CONFIG.get("initial_temperature", 1000.0)
-        state = compute_state(0, solution.routes, solution.routes)
+        state = compute_state(0, solution.routes, solution.routes, self.dataset)
 
         if self.diagnostics is None:
             dataset_name = getattr(self.dataset, "csv_filename", "dataset")
@@ -230,6 +272,10 @@ class RLBaseALNS(BaseALNS):
 
             selection = self.selector.select_action(state, explore_p=explore_p)
             action_id = selection["action_id"]
+            if (action_id in self._neighbor_action_ids) and (not scheduled_neighbor_enabled(iteration, iterations)):
+                non_neighbor = [idx for idx in range(self.n_actions) if idx not in self._neighbor_action_ids]
+                if non_neighbor:
+                    action_id = random.choice(non_neighbor)
             action_name, destroy_op, repair_op = self.actions[action_id]
             recent_actions.append(action_id)
 
@@ -264,10 +310,32 @@ class RLBaseALNS(BaseALNS):
                     improved_best_feasible = True
                 self._store_elite(elite_pool, candidate)
 
+            old_used = sum(1 for r in old_routes if r)
+            new_used = sum(1 for r in candidate.routes if r)
+            vessel_drop = new_used < old_used
+            vessel_drop_accept_relax = float(config.ALNS_Q_CONFIG.get("vessel_drop_accept_relax", 0.04))
+
             if candidate_feasible and not current_feasible:
                 accepted = True
             elif current_feasible and not candidate_feasible:
-                accepted = False
+                if self._is_soft_infeasible_after_drop(old_routes, candidate.routes):
+                    accepted = True
+                    if soft_repair_steps == 0:
+                        soft_anchor = solution.copy()
+                    soft_repair_steps += 1
+                else:
+                    accepted = False
+            elif candidate_feasible and vessel_drop and candidate.cost <= old_cost * (1.0 + vessel_drop_accept_relax):
+                accepted = True
+            elif (not current_feasible) and (not candidate_feasible) and soft_repair_steps > 0:
+                over_ratio, tw_hours = self._soft_infeasible_metrics(candidate.routes)
+                max_over = float(config.ALNS_Q_CONFIG.get("soft_infeasible_overload_ratio", 0.02))
+                max_tw = float(config.ALNS_Q_CONFIG.get("soft_infeasible_tw_hours", 0.30))
+                if (over_ratio <= max_over) and (tw_hours <= max_tw):
+                    accepted = True
+                    soft_repair_steps += 1
+                else:
+                    accepted = False
             else:
                 accepted = self.accept(candidate.cost, old_cost, max(temperature, 1e-9))
 
@@ -276,13 +344,16 @@ class RLBaseALNS(BaseALNS):
                 solution = candidate
                 current_feasible = candidate_feasible
                 env_routes = candidate_routes
+                if candidate_feasible:
+                    soft_repair_steps = 0
+                    soft_anchor = None
             else:
                 env_routes = old_routes
 
             if accepted and candidate_feasible and candidate.cost <= 1.05 * best_feasible_cost:
                 update_neighbor_graph(self.neighbor_graph, candidate, candidate.cost)
 
-            next_state = compute_state(stagnation, old_routes, env_routes)
+            next_state = compute_state(stagnation, old_routes, env_routes, self.dataset)
             reward = self._compute_reward(old_cost, candidate.cost, accepted, candidate_feasible, improved_best_feasible, old_routes, env_routes, len(removed))
 
             if learn:
@@ -311,18 +382,41 @@ class RLBaseALNS(BaseALNS):
             state = next_state
             temperature *= config.ALNS_Q_CONFIG.get("cooling_rate", 0.999)
 
+            max_soft_steps = int(config.ALNS_Q_CONFIG.get("soft_infeasible_max_steps", 30))
+            if soft_repair_steps > max_soft_steps and not current_feasible:
+                if best_feasible_solution is not None:
+                    solution = best_feasible_solution.copy()
+                    current_feasible = True
+                elif soft_anchor is not None:
+                    solution = soft_anchor.copy()
+                    current_feasible = solution_is_feasible(solution.routes, self.dataset)
+                soft_repair_steps = 0
+                soft_anchor = None
+                state = compute_state(0, solution.routes, solution.routes, self.dataset)
+
             if iteration - best_iter >= config.ALNS_Q_CONFIG.get("restart_stagnation", 2000):
                 restarted = self._restart_from_elite(elite_pool)
                 if restarted is not None:
                     solution = restarted
                     current_feasible = solution_is_feasible(solution.routes, self.dataset)
-                    state = compute_state(0, solution.routes, solution.routes)
+                    state = compute_state(0, solution.routes, solution.routes, self.dataset)
+                    soft_repair_steps = 0
+                    soft_anchor = None
                 self.selector.set_tau(max(self.selector.tau, 1.0))
                 temperature = max(temperature, config.ALNS_Q_CONFIG.get("restart_temperature_floor", 100.0))
                 best_iter = iteration
 
             if iteration > 0 and iteration % 500 == 0:
                 self.neighbor_graph *= 0.995
+
+            if ((iteration + 1) % log_every == 0) or (iteration == iterations - 1):
+                used_vessels = sum(1 for r in solution.routes if r)
+                best_txt = f"{best_feasible_cost:.2f}" if best_feasible_solution is not None else "inf"
+                print(
+                    f"    [RL-Train] iter {iteration + 1}/{iterations} | "
+                    f"curr={solution.cost:.2f} | best={best_txt} | "
+                    f"feasible={current_feasible} | used={used_vessels}"
+                )
 
         exec_time = time.time() - t0
         diagnostics_files = self.diagnostics.flush(self.selector)

@@ -788,9 +788,18 @@ def _run_sarsa_algorithm(
     return best_result
 
 
-def execute_single_run(dataset_name, algorithm_name, run_idx, checkpoint_state=None):
+def execute_single_run(
+    dataset_name,
+    algorithm_name,
+    run_idx,
+    checkpoint_state=None,
+    public_run_id=None,
+    seed_run_idx=None,
+):
     spec = ALGORITHM_BY_NAME[algorithm_name]
-    run_seed = stabilize_seed(dataset_name, run_idx)
+    effective_run_id = public_run_id if public_run_id is not None else run_idx
+    seed_index = seed_run_idx if seed_run_idx is not None else effective_run_id
+    run_seed = stabilize_seed(dataset_name, seed_index)
 
     random.seed(run_seed)
     np.random.seed(run_seed % (2**32 - 1))
@@ -865,7 +874,7 @@ def execute_single_run(dataset_name, algorithm_name, run_idx, checkpoint_state=N
     return {
         "dataset_name": dataset_name,
         "algorithm": algorithm_name,
-        "run_id": run_idx,
+        "run_id": effective_run_id,
         "seed": run_seed,
         "result": {
             "algorithm_name": algorithm_name,
@@ -1017,7 +1026,7 @@ def write_comparison_summary(summary_path, summary_rows):
     write_comparison_summary_csv(str(summary_path), summary_rows)
 
 
-def run_dataset_sequential(dataset_name, dataset, run_output_dir, master_csv_path):
+def run_dataset_sequential(dataset_name, dataset, run_output_dir, master_csv_path, run_id_offset=0):
     num_runs = get_num_runs()
     algorithm_runs = {spec["name"]: [] for spec in ALGORITHM_SPECS}
 
@@ -1047,7 +1056,8 @@ def run_dataset_sequential(dataset_name, dataset, run_output_dir, master_csv_pat
             )
 
         for run_idx in range(1, num_runs + 1):
-            run_seed = stabilize_seed(dataset_name, run_idx)
+            public_run_idx = run_id_offset + run_idx
+            run_seed = stabilize_seed(dataset_name, public_run_idx)
             print(f"  Run {run_idx}/{num_runs} | seed={run_seed}")
 
             cached_run = None
@@ -1090,7 +1100,14 @@ def run_dataset_sequential(dataset_name, dataset, run_output_dir, master_csv_pat
                             f"[RESUME] dataset={dataset_name} | run={run_idx} | "
                             f"skipping {skipped_units}/{RL_TRAIN_SEEDS * RL_EPISODES} completed seed-episode units"
                         )
-                    run_data = execute_single_run(dataset_name, algorithm_name, run_idx, checkpoint_state=checkpoint_state)
+                    run_data = execute_single_run(
+                        dataset_name,
+                        algorithm_name,
+                        run_idx,
+                        checkpoint_state=checkpoint_state,
+                        public_run_id=public_run_idx,
+                        seed_run_idx=public_run_idx,
+                    )
                     finalize_checkpoint_run(
                         algorithm_name,
                         q_table_name,
@@ -1100,7 +1117,13 @@ def run_dataset_sequential(dataset_name, dataset, run_output_dir, master_csv_pat
                         run_data,
                     )
             else:
-                run_data = execute_single_run(dataset_name, algorithm_name, run_idx)
+                run_data = execute_single_run(
+                    dataset_name,
+                    algorithm_name,
+                    run_idx,
+                    public_run_id=public_run_idx,
+                    seed_run_idx=public_run_idx,
+                )
             write_master_run_row(master_csv_path, run_data)
             write_per_run_artifacts(run_output_dir, dataset, run_data)
             algorithm_runs[algorithm_name].append(run_data)
@@ -1115,39 +1138,65 @@ def run_dataset_sequential(dataset_name, dataset, run_output_dir, master_csv_pat
     ]
 
 
-def run_dataset_parallel_by_seed(dataset_name, dataset, run_output_dir, master_csv_path):
+def run_dataset_parallel_by_seed(dataset_name, dataset, run_output_dir, master_csv_path, run_id_offset=0):
     import concurrent.futures
     num_runs = get_num_runs()
     algorithm_runs = {spec["name"]: [] for spec in ALGORITHM_SPECS}
     max_workers = max(1, PARALLEL_WORKERS)
+    heartbeat_sec = max(5, int(os.environ.get("MAIN_PARALLEL_HEARTBEAT_SEC", "20")))
 
     print(f"Running in parallel_by_seed mode with {max_workers} workers")
 
     with ProcessPoolExecutor(max_workers=max_workers) as executor:
         future_map = {}
         for run_idx in range(1, num_runs + 1):
+            public_run_idx = run_id_offset + run_idx
             for spec in ALGORITHM_SPECS:
                 future = executor.submit(
                     execute_single_run,
                     dataset_name,
                     spec["name"],
                     run_idx,
+                    None,
+                    public_run_idx,
+                    public_run_idx,
                 )
                 future_map[future] = (run_idx, spec["name"])
 
-        for future in concurrent.futures.as_completed(future_map):
-            run_idx, algorithm_name = future_map[future]
-            run_data = future.result()
-            print(
-                f"  Run {run_idx}/{num_runs} - {algorithm_name} done | "
-                f"cost={run_data['result']['final_cost']:.2f} | "
-                f"time={run_data['result']['execution_time']:.2f}s"
+        pending = set(future_map.keys())
+        total_tasks = len(pending)
+        completed_tasks = 0
+
+        while pending:
+            done, pending = concurrent.futures.wait(
+                pending,
+                timeout=heartbeat_sec,
+                return_when=concurrent.futures.FIRST_COMPLETED,
             )
-            write_master_run_row(master_csv_path, run_data)
-            write_per_run_artifacts(run_output_dir, dataset, run_data)
-            algorithm_runs[algorithm_name].append(run_data)
-        
-        executor.shutdown(wait=True)
+            if not done:
+                print(f"  [parallel] progress: {completed_tasks}/{total_tasks} done | pending={len(pending)}")
+                continue
+
+            for future in done:
+                run_idx, algorithm_name = future_map[future]
+                try:
+                    run_data = future.result()
+                except Exception as exc:
+                    print(
+                        f"  [parallel][error] Run {run_idx}/{num_runs} - {algorithm_name} failed: {exc}"
+                    )
+                    raise
+
+                completed_tasks += 1
+                print(
+                    f"  Run {run_idx}/{num_runs} - {algorithm_name} done | "
+                    f"cost={run_data['result']['final_cost']:.2f} | "
+                    f"time={run_data['result']['execution_time']:.2f}s | "
+                    f"progress={completed_tasks}/{total_tasks}"
+                )
+                write_master_run_row(master_csv_path, run_data)
+                write_per_run_artifacts(run_output_dir, dataset, run_data)
+                algorithm_runs[algorithm_name].append(run_data)
 
     return [
         summarize_algorithm_runs(dataset_name, dataset, spec["name"], algorithm_runs[spec["name"]])
@@ -1226,6 +1275,7 @@ def main():
 
     comparison_rows = []
     all_run_data = []
+    dataset_occurrence = {}
 
     for csv_file in csv_files:
         csv_path = Path(DATA_FILE) / csv_file
@@ -1234,6 +1284,8 @@ def main():
 
         print("=" * 60)
         print(f"Running dataset: {csv_file}")
+        dataset_occurrence[csv_file] = dataset_occurrence.get(csv_file, 0) + 1
+        run_id_offset = (dataset_occurrence[csv_file] - 1) * num_runs
 
         dataset = MarineDataset(csv_file)
         print(
@@ -1247,6 +1299,7 @@ def main():
                 dataset,
                 run_output_dir,
                 master_csv_path,
+                run_id_offset=run_id_offset,
             )
         else:
             dataset_summaries, dataset_run_data = run_dataset_sequential(
@@ -1254,6 +1307,7 @@ def main():
                 dataset,
                 run_output_dir,
                 master_csv_path,
+                run_id_offset=run_id_offset,
             )
 
         comparison_rows.extend(dataset_summaries)

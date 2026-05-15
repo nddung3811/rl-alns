@@ -112,6 +112,7 @@ def greedy_insert(solution, dataset, evaluate, removed, **kwargs):
 
 def regret_insert(solution, dataset, evaluate, removed, **kwargs):
     removed = removed[:]
+    forbid_empty_route_insert = bool(kwargs.get("forbid_empty_route_insert", False))
 
     while removed:
         best_node = None
@@ -122,8 +123,11 @@ def regret_insert(solution, dataset, evaluate, removed, **kwargs):
         for node in removed:
             costs = []
             locations = []
+            has_non_empty_route = any(len(r) > 0 for r in solution.routes)
 
             for route_idx, route in enumerate(solution.routes):
+                if forbid_empty_route_insert and has_non_empty_route and len(route) == 0:
+                    continue
                 for pos in range(len(route) + 1):
                     cost = insertion_cost(
                         solution,
@@ -135,6 +139,23 @@ def regret_insert(solution, dataset, evaluate, removed, **kwargs):
                     )
                     costs.append(cost)
                     locations.append((route_idx, pos))
+
+            if (not costs) and forbid_empty_route_insert:
+                for route_idx, route in enumerate(solution.routes):
+                    for pos in range(len(route) + 1):
+                        cost = insertion_cost(
+                            solution,
+                            dataset,
+                            evaluate,
+                            node,
+                            route_idx,
+                            pos
+                        )
+                        costs.append(cost)
+                        locations.append((route_idx, pos))
+
+            if not costs:
+                continue
 
             costs_sorted = sorted(costs)
             c1 = costs_sorted[0]
@@ -353,6 +374,7 @@ def temporal_corridor_regret(
     Score = insertion_cost + alpha * temporal_mismatch - beta * corridor_density
     """
     removed = list(removed_nodes)
+    forbid_empty_route_insert = bool(kwargs.get("forbid_empty_route_insert", False))
     
     while removed:
         best_node = None
@@ -365,8 +387,11 @@ def temporal_corridor_regret(
             locs = []
             
             node_center = (dataset.tw_start[node] + dataset.tw_end[node]) / 2
+            has_non_empty_route = any(len(r) > 0 for r in partial_solution.routes)
             
             for ri, route in enumerate(partial_solution.routes):
+                if forbid_empty_route_insert and has_non_empty_route and len(route) == 0:
+                    continue
                 # Calculate route temporal center
                 if not route:
                     route_center = node_center # default to node center if empty
@@ -389,6 +414,24 @@ def temporal_corridor_regret(
                     score = base_cost + alpha * temporal_mismatch - beta * corridor_density
                     scores.append(score)
                     locs.append((ri, pos))
+
+            if (not scores) and forbid_empty_route_insert:
+                for ri, route in enumerate(partial_solution.routes):
+                    if not route:
+                        route_center = node_center
+                    else:
+                        centers = [(dataset.tw_start[n] + dataset.tw_end[n]) / 2 for n in route]
+                        route_center = sum(centers) / len(centers)
+                    temporal_mismatch = abs(node_center - route_center)
+                    corridor_density = len(route)
+                    for pos in range(len(route) + 1):
+                        temp = partial_solution.copy()
+                        temp.routes[ri].insert(pos, node)
+                        evaluate_solution(temp, dataset)
+                        base_cost = temp.cost - partial_solution.cost
+                        score = base_cost + alpha * temporal_mismatch - beta * corridor_density
+                        scores.append(score)
+                        locs.append((ri, pos))
             
             if not scores:
                 continue
@@ -437,6 +480,7 @@ def structural_regret3_insert(
     """
 
     removed = list(removed)
+    forbid_empty_route_insert = bool(kwargs.get("forbid_empty_route_insert", False))
 
     if original_routes is None:
         original_routes = {}
@@ -472,8 +516,11 @@ def structural_regret3_insert(
                 dataset.tw_start[node]
                 + dataset.tw_end[node]
             ) / 2.0
+            has_non_empty_route = any(len(r) > 0 for r in solution.routes)
 
             for route_idx, route in enumerate(solution.routes):
+                if forbid_empty_route_insert and has_non_empty_route and len(route) == 0:
+                    continue
 
                 # -----------------------------------
                 # Route temporal center
@@ -593,6 +640,28 @@ def structural_regret3_insert(
                         )
                     )
 
+            if (not candidate_moves) and forbid_empty_route_insert:
+                for route_idx, route in enumerate(solution.routes):
+                    if route:
+                        route_center = sum(
+                            (
+                                dataset.tw_start[n]
+                                + dataset.tw_end[n]
+                            ) / 2.0
+                            for n in route
+                        ) / len(route)
+                    else:
+                        route_center = node_tw_center
+                    temporal_penalty = abs(node_tw_center - route_center)
+                    for pos in range(len(route) + 1):
+                        temp = solution.copy()
+                        temp.routes[route_idx].insert(pos, node)
+                        evaluate(temp, dataset)
+                        if not math.isfinite(temp.cost):
+                            continue
+                        score = temp.cost + temporal_penalty * temporal_penalty_weight
+                        candidate_moves.append((score, temp.cost, route_idx, pos))
+
             if not candidate_moves:
                 continue
 
@@ -702,6 +771,7 @@ def _estimate_route_fuel(route, route_idx, dataset):
 def fuel_regret_insert(solution, dataset, evaluate, removed, old_cost=None, **kwargs):
     scales = get_operator_scales(dataset, old_cost=old_cost if old_cost is not None else solution.cost)
     removed = list(removed)
+    forbid_empty_route_insert = bool(kwargs.get("forbid_empty_route_insert", False))
     while removed:
         best_node = None
         best_route = None
@@ -710,7 +780,10 @@ def fuel_regret_insert(solution, dataset, evaluate, removed, old_cost=None, **kw
         best_score = math.inf
         for node in removed:
             scored = []
+            has_non_empty_route = any(len(r) > 0 for r in solution.routes)
             for route_idx, route in enumerate(solution.routes):
+                if forbid_empty_route_insert and has_non_empty_route and len(route) == 0:
+                    continue
                 base_fuel = _estimate_route_fuel(route, route_idx, dataset)
                 for pos in range(len(route) + 1):
                     temp = solution.copy()
@@ -727,6 +800,24 @@ def fuel_regret_insert(solution, dataset, evaluate, removed, old_cost=None, **kw
                         + scales["slack_risk_weight"] * slack_risk
                     )
                     scored.append((score, route_idx, pos))
+            if (not scored) and forbid_empty_route_insert:
+                for route_idx, route in enumerate(solution.routes):
+                    base_fuel = _estimate_route_fuel(route, route_idx, dataset)
+                    for pos in range(len(route) + 1):
+                        temp = solution.copy()
+                        temp.routes[route_idx].insert(pos, node)
+                        evaluate(temp, dataset)
+                        new_route = temp.routes[route_idx]
+                        new_fuel = _estimate_route_fuel(new_route, route_idx, dataset)
+                        delta_fuel_liters = new_fuel - base_fuel
+                        delta_fuel_cost = scales["fuel_cost_per_liter"] * delta_fuel_liters
+                        slack_risk, load_risk = _route_risk(new_route, route_idx, dataset)
+                        score = (
+                            delta_fuel_cost
+                            + scales["load_risk_weight"] * load_risk
+                            + scales["slack_risk_weight"] * slack_risk
+                        )
+                        scored.append((score, route_idx, pos))
             if not scored:
                 continue
             scored.sort(key=lambda x: x[0])
