@@ -46,7 +46,7 @@ except ModuleNotFoundError:
 
 
 DEFAULT_TEST_NUM_RUNS = 5
-BASE_SEED = 20260404
+BASE_SEED = int(os.environ.get("MAIN_BASE_SEED", "20260404"))
 CLASSIC_ATTEMPTS = 1
 RL_TRAIN_SEEDS = int(os.environ.get("MAIN_RL_TRAIN_SEEDS", os.environ.get("MAIN_RL_TRAINER_SEEDS", "3")))
 RL_EVAL_SEEDS = int(os.environ.get("MAIN_RL_EVAL_SEEDS", "5"))
@@ -492,17 +492,75 @@ def _finite_float(value, default=0.0):
 
 
 def summarize_operator_history(cost_history):
+    def _parse_finite(value):
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            return None
+        return parsed if math.isfinite(parsed) else None
+
+    def _normalize_action_fields(row):
+        action = row.get("action_name") or row.get("action") or ""
+        destroy = row.get("destroy", "") or ""
+        repair = row.get("repair", "") or ""
+
+        # RL logs often store combo as "destroy+repair" in action_name.
+        if action and ("+" in action):
+            left, right = action.split("+", 1)
+            if not destroy:
+                destroy = left.strip()
+            if not repair:
+                repair = right.strip()
+
+        if not action:
+            if destroy and repair:
+                action = f"{destroy}+{repair}"
+            elif destroy:
+                action = destroy
+            elif repair:
+                action = repair
+            else:
+                action = "unknown"
+        return action, destroy, repair
+
     grouped = {}
+    prev_best = None
     for row in cost_history:
-        key = (
-            row.get("destroy", ""),
-            row.get("repair", ""),
-            row.get("strength", ""),
-        )
+        action, destroy, repair = _normalize_action_fields(row)
+        best_value = _parse_finite(row.get("best_cost"))
+        inferred_improved = False
+        inferred_best_delta = 0.0
+        if best_value is not None and (prev_best is None or best_value < prev_best - 1e-9):
+            inferred_improved = prev_best is not None
+            inferred_best_delta = 0.0 if prev_best is None else prev_best - best_value
+        if best_value is not None:
+            prev_best = best_value
+
+        if "improved_best" in row:
+            improved = _truthy(row.get("improved_best", False))
+        else:
+            improved = inferred_improved
+
+        if "best_delta" in row:
+            best_delta = _finite_float(row.get("best_delta", 0.0))
+        else:
+            best_delta = inferred_best_delta
+
+        if "delta_cost" in row:
+            delta_cost = _finite_float(row.get("delta_cost", 0.0))
+        else:
+            old_cost = _parse_finite(row.get("old_cost"))
+            candidate_cost = _parse_finite(row.get("candidate_cost"))
+            candidate_feasible = _truthy(row.get("candidate_feasible", False))
+            delta_cost = (old_cost - candidate_cost) if (
+                candidate_feasible and old_cost is not None and candidate_cost is not None
+            ) else 0.0
+
+        key = action
         item = grouped.setdefault(key, {
-            "destroy": key[0],
-            "repair": key[1],
-            "strength": key[2],
+            "action": action,
+            "destroy": destroy,
+            "repair": repair,
             "attempts": 0,
             "accepted": 0,
             "candidate_feasible": 0,
@@ -511,23 +569,35 @@ def summarize_operator_history(cost_history):
             "delta_sum": 0.0,
             "best_delta_sum": 0.0,
             "q_sum": 0.0,
+            "strength_sum": 0.0,
+            "vessel_drop": 0,
+            "soft_bridge": 0,
+            "infeasible_bridge": 0,
+            "candidate_over_sum": 0.0,
+            "candidate_tw_sum": 0.0,
         })
         item["attempts"] += 1
         item["accepted"] += int(_truthy(row.get("accepted", False)))
         item["candidate_feasible"] += int(_truthy(row.get("candidate_feasible", False)))
-        item["improved_best"] += int(_truthy(row.get("improved_best", False)))
+        item["improved_best"] += int(improved)
         item["reward_sum"] += _finite_float(row.get("reward", 0.0))
-        item["delta_sum"] += _finite_float(row.get("delta_cost", 0.0))
-        item["best_delta_sum"] += _finite_float(row.get("best_delta", 0.0))
+        item["delta_sum"] += delta_cost
+        item["best_delta_sum"] += best_delta
         item["q_sum"] += _finite_float(row.get("q", 0.0))
+        item["strength_sum"] += _finite_float(row.get("strength", 0.0))
+        item["vessel_drop"] += int(_truthy(row.get("vessel_drop", False)))
+        item["soft_bridge"] += int(_truthy(row.get("soft_bridge_accepted", False)))
+        item["infeasible_bridge"] += int(_truthy(row.get("infeasible_bridge_accepted", False)))
+        item["candidate_over_sum"] += _finite_float(row.get("candidate_over_ratio", 0.0))
+        item["candidate_tw_sum"] += _finite_float(row.get("candidate_tw_violation_h", 0.0))
 
     summary = []
     for item in grouped.values():
         attempts = max(1, item["attempts"])
         summary.append({
+            "action": item["action"],
             "destroy": item["destroy"],
             "repair": item["repair"],
-            "strength": item["strength"],
             "attempts": item["attempts"],
             "accepted_rate": item["accepted"] / attempts,
             "feasible_rate": item["candidate_feasible"] / attempts,
@@ -536,6 +606,12 @@ def summarize_operator_history(cost_history):
             "mean_delta_cost": item["delta_sum"] / attempts,
             "mean_best_delta": item["best_delta_sum"] / attempts,
             "mean_q": item["q_sum"] / attempts,
+            "mean_strength": item["strength_sum"] / attempts,
+            "vessel_drop_rate": item["vessel_drop"] / attempts,
+            "soft_bridge_rate": item["soft_bridge"] / attempts,
+            "infeasible_bridge_rate": item["infeasible_bridge"] / attempts,
+            "mean_candidate_over_ratio": item["candidate_over_sum"] / attempts,
+            "mean_candidate_tw_h": item["candidate_tw_sum"] / attempts,
         })
     summary.sort(key=lambda row: (row["best_improve_rate"], row["mean_best_delta"], row["attempts"]), reverse=True)
     return summary

@@ -1,84 +1,70 @@
-"""Adaptive ALNS variant with operator weight updates."""
+"""Adaptive ALNS variant using the same operator pool as RL."""
 
 from __future__ import annotations
 
+import math
 import random
 import time
-import math
 from copy import deepcopy
 from typing import Any
 
 import config
 
+from src.operators.destroy import update_neighbor_graph
 from src.utils.fitness import solution_is_feasible
 from src.utils.initialization import construct_initial_solution
 
 from .base_alns import BaseALNS
-from src.operators.destroy import (
-    neighbor_graph_removal,
-    random_removal,
-    shaw_removal,
-    temporal_outlier_removal,
-    update_neighbor_graph,
-    worst_removal,
-)
 from .evaluation import evaluate_solution
-from src.operators.repair import greedy_insert, regret_insert, smart_regret_insert
+from .rl.operator_utils import curated_actions, route_edges
 
 
 class ALNS_ada(BaseALNS):
-    """ALNS variant with adaptive operator weights."""
+    """ALNS variant with adaptive roulette over the RL action pool."""
 
     def __init__(self, dataset: Any):
         super().__init__(dataset=dataset, elite_size=config.ALNS_BASE_CONFIG["elite_size"])
-        self.destroy_ops = ["random", "shaw", "worst", "neighbor_graph", "temporal_outlier"]
-        self.repair_ops = [
-            greedy_insert,
-            regret_insert,
-            smart_regret_insert,
-        ]
-        self.destroy_strength = getattr(config, "ALNS_DESTROY_STRENGTHS", [0.1, 0.15, 0.2, 0.25])
-        self.destroy_weights = [1.0] * len(self.destroy_ops)
-        self.repair_weights = [1.0] * len(self.repair_ops)
+        self.actions = curated_actions()
+        self.action_weights = [1.0] * len(self.actions)
+        self.destroy_strength = getattr(config, "ALNS_DESTROY_STRENGTHS", [0.10, 0.15, 0.20, 0.25])
         self.rho = config.ALNS_ADA_CONFIG["rho"]
 
     @staticmethod
-    def weighted_choice(items, weights):
+    def weighted_choice_index(weights):
         total = sum(weights)
-        threshold = random.uniform(0, total)
+        if total <= 0:
+            return random.randrange(len(weights))
+        threshold = random.uniform(0.0, total)
         cumulative = 0.0
-        for item, weight in zip(items, weights):
+        for idx, weight in enumerate(weights):
             cumulative += weight
             if threshold <= cumulative:
-                return item
-        return items[-1]
+                return idx
+        return len(weights) - 1
 
     def initial_solution(self):
         return construct_initial_solution(self.dataset, evaluate_solution)
 
-    def apply_destroy(self, op_name, solution, iteration=0, best_cost=float("inf"), q=None):
-        n_nodes = len(solution.all_nodes())
-        if n_nodes == 0:
-            return []
-
-        if q is None:
-            q = random.randint(1, max(2, int(0.2 * n_nodes)))
-
-        if op_name == "random":
-            return random_removal(solution, q)
-        if op_name == "shaw":
-            return shaw_removal(solution, self.dataset, q, self.relatedness_matrix)
-        if op_name == "worst":
-            return worst_removal(solution, self.dataset, evaluate_solution, q)
-        if op_name == "neighbor_graph":
-            return neighbor_graph_removal(solution, self.dataset, self.neighbor_graph, q, best_cost)
-        if op_name == "temporal_outlier":
-            return temporal_outlier_removal(solution, self.dataset, q)
-        raise ValueError(f"Unknown destroy operator: {op_name}")
+    def _apply_destroy(self, destroy_op, candidate, q, best_feasible_cost):
+        name = destroy_op.__name__
+        if name == "weak_route_removal":
+            return destroy_op(candidate, self.dataset)
+        if name == "route_removal":
+            return destroy_op(candidate)
+        if name == "neighbor_graph_removal":
+            return destroy_op(candidate, self.dataset, self.neighbor_graph, q, best_feasible_cost)
+        if name == "shaw_removal":
+            return destroy_op(candidate, self.dataset, q, self.relatedness_matrix)
+        if name in {"worst_removal", "fuel_marginal_removal"}:
+            return destroy_op(candidate, self.dataset, evaluate_solution, q)
+        if name == "random_removal":
+            return destroy_op(candidate, q)
+        return destroy_op(candidate, self.dataset, q)
 
     def solve(self, iterations=None, **kwargs):
         if iterations is None:
             iterations = config.ALNS_ADA_CONFIG["iterations"]
+        log_every = max(1, int(getattr(config, "RL_PROGRESS_LOG_EVERY", 500)))
 
         t0 = time.time()
         solution = self.initial_solution()
@@ -99,28 +85,48 @@ class ALNS_ada(BaseALNS):
         for iteration in range(iterations):
             old_cost = solution.cost
             prev_best_feasible_cost = best_feasible_cost
+            old_routes = [r[:] for r in solution.routes]
+            old_edges = route_edges(old_routes)
+            original_routes = {node: ri for ri, route in enumerate(old_routes) for node in route}
             candidate = solution.copy()
 
-            destroy_name = self.weighted_choice(self.destroy_ops, self.destroy_weights)
-            repair_op = self.weighted_choice(self.repair_ops, self.repair_weights)
+            action_idx = self.weighted_choice_index(self.action_weights)
+            action_name, destroy_op, repair_op = self.actions[action_idx]
             n_nodes = len(candidate.all_nodes())
             strength = random.choice(self.destroy_strength) if n_nodes > 0 else 0.0
             q = int(max(1, strength * n_nodes)) if n_nodes > 0 else 0
+            if n_nodes > 0:
+                q_min = max(4, getattr(config, "DESTROY_Q_MIN_ABS", 5))
+                q_max = min(n_nodes, max(q_min, getattr(config, "DESTROY_Q_MAX_ABS", 9)))
+                q_min = min(q_min, q_max)
+                q = max(q_min, min(q_max, q))
+            if destroy_op.__name__ == "boundary_removal":
+                q = max(4, min(7, q))
+            if destroy_op.__name__ == "load_balanced_removal":
+                q = max(3, min(6, q))
+            if destroy_op.__name__ == "route_pair_tail_removal":
+                q = max(4, min(6, q))
+            if destroy_op.__name__ == "feasibility_repair_removal":
+                q = max(2, min(5, q))
 
-            removed = self.apply_destroy(
-                destroy_name,
+            removed = self._apply_destroy(destroy_op, candidate, q, best_feasible_cost)
+            self._prepare_repair_context(solution, candidate, removed, destroy_op.__name__)
+            candidate = repair_op(
                 candidate,
-                iteration=iteration,
-                best_cost=best_feasible_cost,
-                q=q,
+                self.dataset,
+                evaluate_solution,
+                removed,
+                original_routes=original_routes,
+                old_edges=old_edges,
+                old_cost=old_cost,
             )
-            self._prepare_repair_context(solution, candidate, removed, destroy_name)
-            candidate = repair_op(candidate, self.dataset, evaluate_solution, removed)
             evaluate_solution(candidate, self.dataset)
 
             candidate_cost = candidate.cost
             candidate_is_feasible = solution_is_feasible(candidate.routes, self.dataset)
             improved_best_feasible = False
+            old_used = sum(1 for route in old_routes if route)
+            candidate_used = sum(1 for route in candidate.routes if route)
 
             if candidate_is_feasible:
                 if candidate_cost < prev_best_feasible_cost:
@@ -140,18 +146,15 @@ class ALNS_ada(BaseALNS):
 
             reward = 0.0
             if improved_best_feasible:
-                reward = 8
+                reward = 8.0
             elif candidate_is_feasible and candidate_cost < old_cost:
-                reward = 5
+                reward = 5.0
             elif candidate_cost < old_cost:
-                reward = 3
+                reward = 3.0
             elif accepted:
-                reward = 1
+                reward = 1.0
 
-            destroy_idx = self.destroy_ops.index(destroy_name)
-            repair_idx = self.repair_ops.index(repair_op)
-            self.destroy_weights[destroy_idx] = (1 - self.rho) * self.destroy_weights[destroy_idx] + self.rho * reward
-            self.repair_weights[repair_idx] = (1 - self.rho) * self.repair_weights[repair_idx] + self.rho * reward
+            self.action_weights[action_idx] = (1 - self.rho) * self.action_weights[action_idx] + self.rho * reward
 
             temperature *= config.ALNS_ADA_CONFIG["cooling_rate"]
 
@@ -165,31 +168,48 @@ class ALNS_ada(BaseALNS):
             if iteration > 0 and iteration % 500 == 0:
                 self.neighbor_graph *= 0.995
 
-            cost_history.append({
-                "iteration": iteration,
-                "time_elapsed": time.time() - t0,
-                "cost": candidate_cost if candidate_is_feasible else float("inf"),
-                "best_cost": best_feasible_cost,
-                "old_cost": old_cost,
-                "candidate_cost": candidate_cost,
-                "best_before": prev_best_feasible_cost,
-                "best_after": best_feasible_cost,
-                "destroy": destroy_name,
-                "repair": repair_op.__name__,
-                "strength": strength,
-                "q": q,
-                "accepted": accepted,
-                "candidate_feasible": candidate_is_feasible,
-                "improved_best": improved_best_feasible,
-                "reward": reward,
-                "delta_cost": old_cost - candidate_cost if candidate_is_feasible else float("-inf"),
-                "best_delta": prev_best_feasible_cost - best_feasible_cost if improved_best_feasible and math.isfinite(prev_best_feasible_cost) else 0.0,
-                "destroy_weight": self.destroy_weights[destroy_idx],
-                "repair_weight": self.repair_weights[repair_idx],
-            })
+            cost_history.append(
+                {
+                    "iteration": iteration,
+                    "time_elapsed": time.time() - t0,
+                    "cost": candidate_cost if candidate_is_feasible else float("inf"),
+                    "best_cost": best_feasible_cost,
+                    "old_cost": old_cost,
+                    "candidate_cost": candidate_cost,
+                    "best_before": prev_best_feasible_cost,
+                    "best_after": best_feasible_cost,
+                    "action": action_name,
+                    "destroy": destroy_op.__name__,
+                    "repair": repair_op.__name__,
+                    "strength": strength,
+                    "q": q,
+                    "accepted": accepted,
+                    "candidate_feasible": candidate_is_feasible,
+                    "improved_best": improved_best_feasible,
+                    "reward": reward,
+                    "old_used_vessels": old_used,
+                    "candidate_used_vessels": candidate_used,
+                    "vessel_delta": old_used - candidate_used,
+                    "vessel_drop": candidate_used < old_used,
+                    "delta_cost": old_cost - candidate_cost if candidate_is_feasible else float("-inf"),
+                    "best_delta": (
+                        prev_best_feasible_cost - best_feasible_cost
+                        if improved_best_feasible and math.isfinite(prev_best_feasible_cost)
+                        else 0.0
+                    ),
+                    "action_weight": self.action_weights[action_idx],
+                }
+            )
 
-            if iteration % 50 == 0:
-                print(f"{iteration} | best={best_feasible_cost:.2f} | {destroy_name} + {repair_op.__name__}")
+            if ((iteration + 1) % log_every == 0) or (iteration == iterations - 1):
+                current_feasible = solution_is_feasible(solution.routes, self.dataset)
+                used_vessels = sum(1 for route in solution.routes if route)
+                best_txt = f"{best_feasible_cost:.2f}" if best_feasible_solution is not None else "inf"
+                print(
+                    f"    [ALNS-Ada] iter {iteration + 1}/{iterations} | "
+                    f"curr={solution.cost:.2f} | best={best_txt} | "
+                    f"feasible={current_feasible} | used={used_vessels}"
+                )
 
         exec_time = time.time() - t0
         print("best feasible cost:", best_feasible_cost)

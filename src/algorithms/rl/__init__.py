@@ -6,7 +6,16 @@
 - research: exploratory RL variants (family/direct)
 """
 
-from .operator_utils import curated_actions, compute_state, choose_destroy_q, edge_diversity, route_edges
+from .operator_utils import (
+    ONLINE_STATE_COUNT,
+    TRAINVAL_STATE_COUNT,
+    choose_destroy_q,
+    compute_state,
+    compute_trainval_state,
+    curated_actions,
+    edge_diversity,
+    route_edges,
+)
 from .tabular_base import QLearningDiagnostics, QLearningOperatorSelector, RLBaseALNS
 from .online_q import ALNS_RL_OnlinePaperQ, ALNS_Q_OnlinePaper, OnlineQConfig, OnlineQLearningSelector
 from .research import ALNS_RL_Direct, ALNS_RL_Family
@@ -14,6 +23,9 @@ from .research import ALNS_RL_Direct, ALNS_RL_Family
 __all__ = [
     "curated_actions",
     "compute_state",
+    "compute_trainval_state",
+    "ONLINE_STATE_COUNT",
+    "TRAINVAL_STATE_COUNT",
     "choose_destroy_q",
     "edge_diversity",
     "route_edges",

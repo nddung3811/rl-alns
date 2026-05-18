@@ -94,6 +94,7 @@ class ALNS_ada_paper(BaseALNS):
     def solve(self, iterations=None, **kwargs):
         if iterations is None:
             iterations = config.ALNS_ADA_CONFIG["iterations"]
+        log_every = max(1, int(getattr(config, "RL_PROGRESS_LOG_EVERY", 500)))
 
         warmup_steps = int(iterations * self.q_config.warmup_fraction)
 
@@ -338,11 +339,14 @@ class ALNS_ada_paper(BaseALNS):
                 "temperature": temperature,
             })
 
-            if iteration % 50 == 0:
+            if ((iteration + 1) % log_every == 0) or (iteration == iterations - 1):
+                current_feasible = solution_is_feasible(solution.routes, self.dataset)
+                used_vessels = sum(1 for route in solution.routes if route)
+                best_txt = f"{best_feasible_cost:.2f}" if best_feasible_solution is not None else "inf"
                 print(
-                    f"{iteration} | best={best_feasible_cost:.2f} | "
-                    f"Regime={current_regime} | {destroy_name} + {repair_op.__name__} | "
-                    f"tau={self.selector.softmax_tau:.3f}"
+                    f"    [ALNS-Ada-Paper] iter {iteration + 1}/{iterations} | "
+                    f"curr={solution.cost:.2f} | best={best_txt} | "
+                    f"feasible={current_feasible} | used={used_vessels}"
                 )
 
         exec_time = time.time() - t0

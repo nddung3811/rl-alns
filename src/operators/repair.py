@@ -2,6 +2,7 @@ import math
 import random
 import config
 from .scales import get_operator_scales
+from src.utils.fitness import route_constraint_report, solution_is_feasible
 
 
 def insertion_cost(solution, dataset, evaluate, node, route_idx, pos):
@@ -835,3 +836,442 @@ def fuel_regret_insert(solution, dataset, evaluate, removed, old_cost=None, **kw
         removed.remove(best_node)
         evaluate(solution, dataset)
     return solution
+
+
+def _candidate_rank(solution, dataset):
+    feasible = solution_is_feasible(solution.routes, dataset)
+    return (0 if feasible else 1, float(solution.cost))
+
+
+def _select_conflict_route(solution, dataset):
+    report = route_constraint_report(solution.routes, dataset)
+    best_idx = None
+    best_score = 0.0
+    for vessel in report["vessels"]:
+        service_points = int(vessel.get("service_points", 0))
+        if service_points <= 1:
+            continue
+        cap = max(float(vessel.get("capacity", 0.0)), 1e-9)
+        overload = max(0.0, float(vessel.get("load", 0.0)) - cap) / cap
+        tw_violation = max(0.0, float(vessel.get("time_window_violation", 0.0)))
+        score = 4.0 * overload + tw_violation
+        if score > best_score:
+            best_score = score
+            best_idx = int(vessel.get("vessel_index", 0)) - 1
+    return best_idx
+
+
+def _select_conflict_node(route, route_idx, dataset):
+    if not route or route_idx >= len(dataset.fleets):
+        return None
+    fleet = dataset.fleets[route_idx]
+    speed = max(fleet["speed_kmh"], 1e-9)
+    capacity = max(fleet["capacity_tons"], 1e-9)
+    route_load = sum(dataset.weights[node] for node in route)
+    overload_ratio = max(0.0, route_load - capacity) / capacity
+
+    time = float(getattr(config, "WORK_START_TIME", 8.0))
+    prev = "depot"
+    scored = []
+    for node in route:
+        dist = dataset.dist_depot_to_point(node) if prev == "depot" else dataset.dist_point_to_point(prev, node)
+        arrival = time + dist / speed
+        tw_start = dataset.tw_start[node]
+        tw_end = dataset.tw_end[node]
+        lateness = max(0.0, arrival - tw_end)
+        effective = max(arrival, tw_start)
+        slack = tw_end - effective
+        score = 8.0 * lateness + max(0.0, -slack) + overload_ratio * dataset.weights[node]
+        scored.append((score, node))
+        time = effective + dataset.service_times[node]
+        prev = node
+    if not scored:
+        return None
+    scored.sort(reverse=True)
+    return scored[0][1]
+
+
+def _polish_route_order(solution, dataset, evaluate, route_idx, max_passes=1):
+    if route_idx is None or route_idx >= len(solution.routes):
+        return solution
+    route = solution.routes[route_idx]
+    if len(route) <= 2:
+        return solution
+
+    evaluate(solution, dataset)
+    for _ in range(max_passes):
+        improved = False
+        current_cost = solution.cost
+        for old_pos in range(len(route)):
+            node = route[old_pos]
+            base_route = route[:old_pos] + route[old_pos + 1:]
+            best_route = None
+            best_cost = current_cost
+            for new_pos in range(len(base_route) + 1):
+                if new_pos == old_pos:
+                    continue
+                trial = solution.copy()
+                trial_route = base_route[:]
+                trial_route.insert(new_pos, node)
+                trial.routes[route_idx] = trial_route
+                evaluate(trial, dataset)
+                if trial.cost < best_cost - 1e-9:
+                    best_cost = trial.cost
+                    best_route = trial_route
+            if best_route is not None:
+                solution.routes[route_idx] = best_route
+                evaluate(solution, dataset)
+                route = solution.routes[route_idx]
+                current_cost = solution.cost
+                improved = True
+                break
+        if not improved:
+            break
+    return solution
+
+
+def _polish_conflict_routes(solution, dataset, evaluate, max_routes=2):
+    report = route_constraint_report(solution.routes, dataset)
+    scored = []
+    for vessel in report["vessels"]:
+        idx = int(vessel.get("vessel_index", 0)) - 1
+        if idx < 0 or idx >= len(solution.routes) or len(solution.routes[idx]) <= 2:
+            continue
+        cap = max(float(vessel.get("capacity", 0.0)), 1e-9)
+        overload = max(0.0, float(vessel.get("load", 0.0)) - cap) / cap
+        tw_violation = max(0.0, float(vessel.get("time_window_violation", 0.0)))
+        score = 4.0 * overload + tw_violation
+        if score > 0:
+            scored.append((score, idx))
+    scored.sort(reverse=True)
+    for _, idx in scored[:max_routes]:
+        _polish_route_order(solution, dataset, evaluate, idx, max_passes=1)
+    return solution
+
+
+def _route_relatedness_to_nodes(route, nodes, dataset):
+    if not route or not nodes:
+        return 1e9
+    max_dist = max(
+        (dataset.dist_point_to_point(a, b) for a in route for b in nodes),
+        default=1.0,
+    )
+    max_tw = max(
+        (
+            abs((dataset.tw_start[a] + dataset.tw_end[a]) - (dataset.tw_start[b] + dataset.tw_end[b]))
+            for a in route
+            for b in nodes
+        ),
+        default=1.0,
+    )
+    related = []
+    for a in route:
+        a_center = dataset.tw_start[a] + dataset.tw_end[a]
+        best = float("inf")
+        for b in nodes:
+            b_center = dataset.tw_start[b] + dataset.tw_end[b]
+            dist_part = dataset.dist_point_to_point(a, b) / max(max_dist, 1e-9)
+            tw_part = abs(a_center - b_center) / max(max_tw, 1e-9)
+            best = min(best, 0.70 * dist_part + 0.30 * tw_part)
+        related.append(best)
+    return sum(related) / len(related)
+
+
+def _route_outlier_score(route, route_idx, node, removed_nodes, dataset):
+    if not route:
+        return 0.0
+    route_center = sum(dataset.tw_start[n] + dataset.tw_end[n] for n in route) / max(1, len(route))
+    node_center = dataset.tw_start[node] + dataset.tw_end[node]
+    temporal_outlier = abs(node_center - route_center)
+    if len(route) > 1:
+        avg_dist = sum(dataset.dist_point_to_point(node, other) for other in route if other != node) / (len(route) - 1)
+    else:
+        avg_dist = dataset.dist_depot_to_point(node)
+    merge_closeness = 0.0
+    if removed_nodes:
+        distances = [dataset.dist_point_to_point(node, r) for r in removed_nodes if r != node]
+        if distances:
+            merge_closeness = 1.0 / (min(distances) + 1e-6)
+    return temporal_outlier + 0.03 * avg_dist - 10.0 * merge_closeness
+
+
+def _eject_route_outliers(solution, dataset, route_indices, removed_nodes, max_eject):
+    ejected = []
+    for route_idx in route_indices:
+        if max_eject <= 0:
+            break
+        if route_idx >= len(solution.routes):
+            continue
+        route = solution.routes[route_idx]
+        if len(route) <= 2:
+            continue
+        n_eject = min(2, max_eject, max(1, len(route) // 4))
+        scored = [
+            (_route_outlier_score(route, route_idx, node, removed_nodes, dataset), node)
+            for node in route
+        ]
+        scored.sort(reverse=True)
+        for _, node in scored[:n_eject]:
+            if node in solution.routes[route_idx]:
+                solution.routes[route_idx].remove(node)
+                ejected.append(node)
+                max_eject -= 1
+            if max_eject <= 0:
+                break
+    return ejected
+
+
+def _restricted_insertion_score(solution, dataset, evaluate, node, route_idx, pos, old_cost=None):
+    """Insertion score for local route rebuild.
+
+    A route-elimination move is only useful if the recipient routes are rebuilt
+    coherently. Plain regret over all routes tends to snap back or create heavy
+    TW violations. This score keeps the search local while still accounting for
+    load/TW risk.
+    """
+    trial = solution.copy()
+    trial.routes[route_idx].insert(pos, node)
+    evaluate(trial, dataset)
+    slack_risk, load_risk = _route_risk(trial.routes[route_idx], route_idx, dataset)
+    base = trial.cost if math.isfinite(trial.cost) else max(old_cost or 1.0, 1.0) * 8.0
+    return base + 450.0 * slack_risk + 220.0 * load_risk, trial.cost
+
+
+def _restricted_regret_rebuild(solution, dataset, evaluate, pool, route_indices, old_cost=None, order_seed=None):
+    """Rebuild a small set of routes from a node pool using regret-2.
+
+    This is intentionally not a generic repair over the whole solution. The
+    deleted route stays closed, and only the selected recipient routes are
+    rebuilt. That makes the action a real consolidation attempt instead of a
+    noisy local insertion.
+    """
+    remaining = list(pool)
+    if order_seed == "tw":
+        remaining.sort(key=lambda n: ((dataset.tw_start[n] + dataset.tw_end[n]) / 2.0, dataset.weights[n]))
+    elif order_seed == "weight":
+        remaining.sort(key=lambda n: dataset.weights[n], reverse=True)
+    elif order_seed == "distance":
+        remaining.sort(key=lambda n: dataset.dist_depot_to_point(n), reverse=True)
+
+    allowed = [idx for idx in route_indices if 0 <= idx < len(solution.routes)]
+    while remaining and allowed:
+        best_node = None
+        best_route = None
+        best_pos = None
+        best_regret = -math.inf
+        best_primary = math.inf
+
+        for node in remaining:
+            scored = []
+            for route_idx in allowed:
+                route = solution.routes[route_idx]
+                for pos in range(len(route) + 1):
+                    score, raw_cost = _restricted_insertion_score(
+                        solution, dataset, evaluate, node, route_idx, pos, old_cost=old_cost
+                    )
+                    scored.append((score, raw_cost, route_idx, pos))
+            if not scored:
+                continue
+            scored.sort(key=lambda x: x[0])
+            primary = scored[0][0]
+            secondary = scored[1][0] if len(scored) > 1 else primary + max(old_cost or 1000.0, 1000.0)
+            regret = secondary - primary
+            if regret > best_regret or (math.isclose(regret, best_regret) and primary < best_primary):
+                best_regret = regret
+                best_primary = primary
+                best_node = node
+                _, _, best_route, best_pos = scored[0]
+
+        if best_node is None:
+            break
+        solution.routes[best_route].insert(best_pos, best_node)
+        remaining.remove(best_node)
+        evaluate(solution, dataset)
+
+    return solution
+
+
+def route_rebuild_regret_insert(solution, dataset, evaluate, removed, old_cost=None, **kwargs):
+    """Multi-route rebuild macro for vessel consolidation.
+
+    The previous compact repair tried to insert removed nodes one by one and
+    routinely produced 5-7h of TW violation. This operator rebuilds the weakest
+    route together with a few related recipient routes, which is the structural
+    move needed to move from many light routes to fewer dense routes.
+    """
+    removed = list(removed)
+    if not removed:
+        return solution
+
+    base = solution.copy()
+    evaluate(base, dataset)
+
+    route_scores = []
+    for idx, route in enumerate(base.routes):
+        if not route:
+            continue
+        related = _route_relatedness_to_nodes(route, removed, dataset)
+        # Prefer recipient routes that are related but not already overloaded.
+        if idx < len(dataset.fleets):
+            cap = max(dataset.fleets[idx]["capacity_tons"], 1e-9)
+            load_ratio = sum(dataset.weights[n] for n in route) / cap
+        else:
+            load_ratio = 1.0
+        score = related + 0.25 * max(0.0, load_ratio - 0.82)
+        route_scores.append((score, idx))
+    route_scores.sort()
+
+    max_routes = int(config.ALNS_Q_CONFIG.get("route_rebuild_max_routes", 4))
+    min_routes = int(config.ALNS_Q_CONFIG.get("route_rebuild_min_routes", 2))
+    candidate_indices = [idx for _, idx in route_scores[:max(1, max_routes)]]
+
+    trials = []
+    order_seeds = (None, "tw", "weight", "distance")
+    for width in range(max(1, min_routes), max(1, len(candidate_indices)) + 1):
+        recipients = candidate_indices[:width]
+        if not recipients:
+            continue
+        pool = list(removed)
+        trial_base = base.copy()
+        for route_idx in recipients:
+            pool.extend(trial_base.routes[route_idx])
+            trial_base.routes[route_idx] = []
+        # Rebuild each recipient set with several deterministic order priors.
+        for seed in order_seeds:
+            trial = trial_base.copy()
+            _restricted_regret_rebuild(
+                trial,
+                dataset,
+                evaluate,
+                pool,
+                recipients,
+                old_cost=old_cost,
+                order_seed=seed,
+            )
+            evaluate(trial, dataset)
+            _polish_conflict_routes(trial, dataset, evaluate, max_routes=min(4, len(recipients)))
+            evaluate(trial, dataset)
+            trials.append(trial)
+
+    # Safety fallback: if the local rebuild over-constrains the recipient set,
+    # return the best classic no-empty-route repair instead of poisoning RL with
+    # systematically awful candidates.
+    fallback_kwargs = dict(kwargs)
+    fallback_kwargs["forbid_empty_route_insert"] = True
+    for repair in (regret_insert, structural_regret3_insert, temporal_corridor_regret):
+        trial = solution.copy()
+        repair(trial, dataset, evaluate, removed, old_cost=old_cost, **fallback_kwargs)
+        evaluate(trial, dataset)
+        _polish_conflict_routes(trial, dataset, evaluate, max_routes=3)
+        evaluate(trial, dataset)
+        trials.append(trial)
+
+    if not trials:
+        return base
+    return min(trials, key=lambda cand: _candidate_rank(cand, dataset))
+
+
+def route_elimination_chain_insert(solution, dataset, evaluate, removed, old_cost=None, **kwargs):
+    """Macro repair for route elimination.
+
+    The action is deliberately larger than a normal repair: it tries to close a
+    route, ejects a few route-outlier nodes from likely recipient routes, then
+    rebuilds the affected subgraph. This gives RL a meaningful structural action
+    to learn instead of asking one-step regret insertion to solve route
+    consolidation alone.
+    """
+    removed = list(removed)
+    if not removed:
+        return solution
+
+    base_kwargs = dict(kwargs)
+    base_kwargs["forbid_empty_route_insert"] = True
+    base = solution.copy()
+    evaluate(base, dataset)
+
+    route_scores = []
+    for idx, route in enumerate(base.routes):
+        if route:
+            score = _route_relatedness_to_nodes(route, removed, dataset)
+            route_scores.append((score, idx))
+    route_scores.sort()
+    candidate_limit = int(config.ALNS_Q_CONFIG.get("route_chain_candidate_routes", 4))
+    candidate_routes = [idx for _, idx in route_scores[:max(1, candidate_limit)]]
+
+    max_eject = int(config.ALNS_Q_CONFIG.get("route_chain_max_eject", 5))
+    trials = []
+    repair_sequence = (structural_regret3_insert, temporal_corridor_regret, regret_insert, fuel_regret_insert)
+    eject_budgets = sorted(set([0, max(1, max_eject // 2), max_eject]))
+
+    for eject_budget in eject_budgets:
+        for repair in repair_sequence:
+            trial = base.copy()
+            extra = _eject_route_outliers(trial, dataset, candidate_routes, removed, eject_budget)
+            pool = removed + extra
+            local_kwargs = dict(base_kwargs)
+            original_routes = dict(local_kwargs.get("original_routes") or {})
+            for node in extra:
+                original_routes.setdefault(node, None)
+            local_kwargs["original_routes"] = original_routes
+            repair(trial, dataset, evaluate, pool, old_cost=old_cost, **local_kwargs)
+            evaluate(trial, dataset)
+            _polish_conflict_routes(trial, dataset, evaluate, max_routes=3)
+            evaluate(trial, dataset)
+            trials.append(trial)
+
+    return min(trials, key=lambda cand: _candidate_rank(cand, dataset)) if trials else base
+
+
+def compact_regret_insert(solution, dataset, evaluate, removed, old_cost=None, **kwargs):
+    """Route-compaction repair for route-drop moves.
+
+    It first reinserts removed nodes without opening an empty route. If that
+    creates a mildly bad route, it performs a small bounded relocation loop on
+    the most violated route. This gives route elimination a feasible bridge
+    without hardcoding any dataset-specific target structure.
+    """
+    removed = list(removed)
+    if not removed:
+        return solution
+
+    base_kwargs = dict(kwargs)
+    base_kwargs["forbid_empty_route_insert"] = True
+    base_repairs = (regret_insert, structural_regret3_insert, temporal_corridor_regret)
+    candidates = []
+    for repair in base_repairs:
+        cand = solution.copy()
+        repair(cand, dataset, evaluate, removed, old_cost=old_cost, **base_kwargs)
+        evaluate(cand, dataset)
+        _polish_conflict_routes(cand, dataset, evaluate, max_routes=2)
+        evaluate(cand, dataset)
+        candidates.append(cand)
+
+    best = min(candidates, key=lambda cand: _candidate_rank(cand, dataset))
+    current = best.copy()
+    best_seen = best.copy()
+
+    max_steps = int(config.ALNS_Q_CONFIG.get("compact_repair_steps", 5))
+    for _ in range(max_steps):
+        if solution_is_feasible(current.routes, dataset):
+            break
+        route_idx = _select_conflict_route(current, dataset)
+        if route_idx is None or route_idx >= len(current.routes):
+            break
+        node = _select_conflict_node(current.routes[route_idx], route_idx, dataset)
+        if node is None:
+            break
+        current.routes[route_idx].remove(node)
+
+        local_kwargs = dict(base_kwargs)
+        original_routes = dict(local_kwargs.get("original_routes") or {})
+        original_routes[node] = route_idx
+        local_kwargs["original_routes"] = original_routes
+        structural_regret3_insert(current, dataset, evaluate, [node], old_cost=old_cost, **local_kwargs)
+        evaluate(current, dataset)
+        _polish_conflict_routes(current, dataset, evaluate, max_routes=2)
+        evaluate(current, dataset)
+
+        if _candidate_rank(current, dataset) < _candidate_rank(best_seen, dataset):
+            best_seen = current.copy()
+
+    return best_seen

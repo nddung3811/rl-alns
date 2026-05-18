@@ -158,6 +158,7 @@ ALNS_ADA_CONFIG = {
 Q_LEARNING_CONFIG = {
     "alpha": 0.15,
     "gamma": 0.35,
+    "eligibility_lambda": 0.55,
     "softmax_tau": 1.0,
     "tau_decay": 0.9999,
     "min_tau": 0.15,
@@ -177,7 +178,7 @@ DESTROY_Q_MAX_ABS = 9
 Q_DIAGNOSTICS_CONFIG = {
     "enabled": True,
     "output_dir": "results/q_diagnostics",
-    "iteration_log_every": 1,
+    "iteration_log_every": 500,
     "q_snapshot_every": 200,
 }
 
@@ -209,13 +210,27 @@ ALNS_Q_CONFIG = {
     "vessel_drop_reward": 3.2,
     "vessel_increase_penalty": 1.0,
     "vessel_drop_accept_relax": 0.06,
-    "soft_infeasible_max_steps": 45,
+    "soft_infeasible_max_steps": 25,
     "soft_infeasible_tw_hours": 0.50,
     "soft_infeasible_overload_ratio": 0.03,
+    "strategic_infeasible_tw_hours": 2.00,
+    "strategic_infeasible_overload_ratio": 0.05,
+    "strategic_infeasible_cost_ratio": 2.50,
+    "strategic_bridge_accept_prob": 0.75,
+    "strategic_infeasible_temp_mult": 2.00,
+    "bridge_progress_temp_mult": 1.25,
+    "compact_repair_steps": 5,
+    "route_chain_max_eject": 5,
+    "route_chain_candidate_routes": 4,
+    "route_rebuild_min_routes": 2,
+    "route_rebuild_max_routes": 4,
+    "no_drop_refine_steps": 1200,
     "reward_clip_low": -6.0,
     "reward_clip_high": 12.0,
 }
 
 # Bật destroy neighbor_graph sau một phần chặng chạy (0.0 -> bật ngay, 1.0 -> gần cuối mới bật)
 RL_NEIGHBOR_ENABLE_RATIO = 0.30
-RL_PROGRESS_LOG_EVERY = int(os.environ.get("MAIN_RL_PROGRESS_EVERY", "500"))
+# Trước mốc bật chính thức, thỉnh thoảng ép 1 bước neighbor để Q có dữ liệu học sớm.
+RL_NEIGHBOR_EARLY_PROBE_PROB = 0.08
+RL_PROGRESS_LOG_EVERY = int(os.environ.get("MAIN_RL_PROGRESS_EVERY", os.environ.get("RL_PROGRESS_LOG_EVERY", "500")))

@@ -26,7 +26,7 @@ class PrioritizedReplayBuffer:
                 priority *= 2.0
                 
             # Boost 2: deep stagnation + rigid (state 6)
-            if transition.get("old_state", -1) == 6:
+            if transition.get("old_state", transition.get("state", -1)) == 6:
                 priority *= 1.5
                 
             self.priorities[i] = priority
@@ -47,7 +47,7 @@ class PrioritizedReplayBuffer:
             # Re-apply boosts
             if transition.get("improved_best", False):
                 priority *= 2.0
-            if transition.get("old_state", -1) == 6:
+            if transition.get("old_state", transition.get("state", -1)) == 6:
                 priority *= 1.5
                 
             self.priorities[idx] = priority
@@ -83,7 +83,7 @@ def offline_train(round_num):
     buffer = PrioritizedReplayBuffer(data)
     
     # Load base Q-table if round > 1
-    selector = QLearningOperatorSelector(n_states=9, n_actions=20, alpha=0.05, gamma=0.92, tau_start=0.15)
+    selector = QLearningOperatorSelector(n_states=12, n_actions=20, alpha=0.05, gamma=0.92, tau_start=0.15)
     if round_num > 1:
         q_path = f"data/models/dagger_round_{round_num-1}_q.npz"
         if os.path.exists(q_path):
@@ -111,15 +111,15 @@ def offline_train(round_num):
             td_errors = []
             
             for transition in batch:
-                state = transition["old_state"]
+                state = transition.get("old_state", transition.get("state"))
                 action = transition["action_id"]
                 reward = transition["reward"]
                 next_state = transition["new_state"]
                 
                 # Perform Q-update
-                update_info = selector.update(state, action, reward, next_state)
-                td_errors.append(update_info["td_error"])
-                total_td_error += abs(update_info["td_error"])
+                td_error = selector.update(state, action, reward, next_state)
+                td_errors.append(td_error)
+                total_td_error += abs(td_error)
                 
             buffer.update_priorities(indices, td_errors)
             

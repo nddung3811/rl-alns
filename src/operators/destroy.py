@@ -3,6 +3,7 @@ import random
 import config
 
 from .repair import _estimate_route_fuel
+from src.utils.fitness import route_constraint_report
 
 
 def all_nodes(solution):
@@ -60,6 +61,91 @@ def route_removal(solution):
     route = solution.routes[route_idx]
     removed = route[:]
     solution.routes[route_idx] = []
+    return removed
+
+
+def weak_route_removal(solution, dataset):
+    """Remove the weakest non-empty route to test route consolidation.
+
+    This is intentionally generic: it does not know any target solution, it only
+    targets routes that are short, lightly loaded, and mergeable with the rest
+    of the current solution.
+    """
+    if not solution.routes:
+        return []
+
+    best_idx = None
+    best_score = float("inf")
+    n_nodes = max(1, len(solution.all_nodes()))
+    current_nodes = solution.all_nodes()
+    max_weight_gap = max(
+        (abs(dataset.weights[a] - dataset.weights[b]) for a in current_nodes for b in current_nodes if a != b),
+        default=1.0,
+    )
+    max_tw_gap = max(
+        (
+            abs(
+                (dataset.tw_start[a] + dataset.tw_end[a])
+                - (dataset.tw_start[b] + dataset.tw_end[b])
+            )
+            for a in current_nodes
+            for b in current_nodes
+            if a != b
+        ),
+        default=1.0,
+    )
+    for route_idx, route in enumerate(solution.routes):
+        if not route:
+            continue
+        if route_idx >= len(dataset.fleets):
+            continue
+        fleet = dataset.fleets[route_idx]
+        capacity = max(float(fleet.get("capacity_tons", 0.0)), 1e-9)
+        load = sum(dataset.weights[node] for node in route)
+        load_ratio = load / capacity
+        length_ratio = len(route) / n_nodes
+        other_nodes = [
+            node
+            for idx, other_route in enumerate(solution.routes)
+            if idx != route_idx
+            for node in other_route
+        ]
+        if other_nodes:
+            max_dist = max(
+                (
+                    dataset.dist_point_to_point(node, other)
+                    for node in route
+                    for other in other_nodes
+                ),
+                default=1.0,
+            )
+            related = []
+            for node in route:
+                node_center = dataset.tw_start[node] + dataset.tw_end[node]
+                best_relatedness = float("inf")
+                for other in other_nodes:
+                    other_center = dataset.tw_start[other] + dataset.tw_end[other]
+                    dist_part = dataset.dist_point_to_point(node, other) / max(max_dist, 1e-9)
+                    tw_part = abs(node_center - other_center) / max(max_tw_gap, 1e-9)
+                    demand_part = abs(dataset.weights[node] - dataset.weights[other]) / max(max_weight_gap, 1e-9)
+                    best_relatedness = min(
+                        best_relatedness,
+                        0.65 * dist_part + 0.25 * tw_part + 0.10 * demand_part,
+                    )
+                related.append(best_relatedness)
+            mergeability = sum(related) / len(related) if related else 1.0
+        else:
+            mergeability = 1.0
+        score = 0.25 * load_ratio + 0.45 * length_ratio + 0.30 * mergeability
+        if score < best_score:
+            best_score = score
+            best_idx = route_idx
+
+    if best_idx is None:
+        return []
+
+    removed = solution.routes[best_idx][:]
+    solution.routes[best_idx] = []
     return removed
 
 
@@ -256,6 +342,74 @@ def time_window_conflict_removal(solution, dataset, q):
     return removed
 
 
+def feasibility_repair_removal(solution, dataset, q):
+    """Remove nodes responsible for mild capacity/time-window violations.
+
+    This is not a route-closing operator. It is a repair-oriented destroy for
+    bridge states where the current topology is promising but slightly
+    infeasible. The repair step then gets a small, targeted pool to reinsert.
+    """
+    report = route_constraint_report(solution.routes, dataset)
+    route_pressure = []
+    for vessel in report["vessels"]:
+        route_idx = int(vessel.get("vessel_index", 0)) - 1
+        if route_idx < 0 or route_idx >= len(solution.routes):
+            continue
+        route = solution.routes[route_idx]
+        if not route:
+            continue
+        cap = max(float(vessel.get("capacity", 0.0)), 1e-9)
+        overload = max(0.0, float(vessel.get("load", 0.0)) - cap) / cap
+        tw_violation = max(0.0, float(vessel.get("time_window_violation", 0.0)))
+        pressure = 12.0 * overload + tw_violation
+        if pressure > 1e-9:
+            route_pressure.append((pressure, route_idx, overload))
+
+    if not route_pressure:
+        # If already feasible, behave like a light boundary refine instead of
+        # opening a large route-level move.
+        return boundary_removal(solution, dataset, max(2, min(int(q), 5)))
+
+    route_pressure.sort(reverse=True)
+    total_remove = max(1, min(int(q), sum(len(solution.routes[idx]) for _, idx, _ in route_pressure)))
+    removed = []
+
+    for _, route_idx, overload_ratio in route_pressure:
+        if len(removed) >= total_remove:
+            break
+        route = solution.routes[route_idx]
+        if not route:
+            continue
+        fleet = dataset.fleets[min(route_idx, len(dataset.fleets) - 1)]
+        speed = max(fleet["speed_kmh"], 1e-9)
+        time_cursor = float(getattr(config, "WORK_START_TIME", 8.0))
+        prev = "depot"
+        scored = []
+        for pos, node in enumerate(route):
+            dist = dataset.dist_depot_to_point(node) if prev == "depot" else dataset.dist_point_to_point(prev, node)
+            arrival = time_cursor + dist / speed
+            effective = max(arrival, dataset.tw_start[node])
+            lateness = max(0.0, arrival - dataset.tw_end[node])
+            slack_deficit = max(0.0, 0.5 - (dataset.tw_end[node] - effective))
+            # Later nodes are often where delay accumulates; include a small
+            # positional term so the operator can cut the harmful tail.
+            pos_term = pos / max(1, len(route) - 1)
+            score = 9.0 * lateness + 3.0 * slack_deficit + 2.0 * overload_ratio * dataset.weights[node] + pos_term
+            scored.append((score, node))
+            time_cursor = effective + dataset.service_times[node]
+            prev = node
+        scored.sort(reverse=True)
+        take = min(max(1, total_remove - len(removed)), max(1, min(3, len(scored))))
+        for _, node in scored[:take]:
+            if node in route and node not in removed:
+                route.remove(node)
+                removed.append(node)
+            if len(removed) >= total_remove:
+                break
+
+    return removed
+
+
 def boundary_removal(solution, dataset, q):
     nodes_by_route = [set(route) for route in solution.routes]
     scored = []
@@ -279,6 +433,57 @@ def boundary_removal(solution, dataset, q):
     removed = [node for node, _ in scored[:k]]
     for node in removed:
         remove_node(solution, node)
+    return removed
+
+
+def route_pair_tail_removal(solution, dataset, q):
+    """Remove short tail segments from two related routes for cross-route repair."""
+    candidate_routes = [
+        (idx, route)
+        for idx, route in enumerate(solution.routes)
+        if len(route) >= 3
+    ]
+    if len(candidate_routes) < 2:
+        return random_removal(solution, q)
+
+    best_pair = None
+    best_score = float("inf")
+    for i, route_i in candidate_routes:
+        tail_i = route_i[-1]
+        for j, route_j in candidate_routes:
+            if i >= j:
+                continue
+            tail_j = route_j[-1]
+            head_i = route_i[0]
+            head_j = route_j[0]
+            cross_tail = min(
+                dataset.dist_point_to_point(tail_i, head_j),
+                dataset.dist_point_to_point(tail_j, head_i),
+                dataset.dist_point_to_point(tail_i, tail_j),
+            )
+            slack_i = dataset.tw_end[tail_i] - dataset.tw_start[tail_i]
+            slack_j = dataset.tw_end[tail_j] - dataset.tw_start[tail_j]
+            score = cross_tail + 0.05 * (slack_i + slack_j)
+            if score < best_score:
+                best_score = score
+                best_pair = (i, j)
+
+    if best_pair is None:
+        return random_removal(solution, q)
+
+    total_remove = max(2, min(int(q), sum(len(solution.routes[idx]) for idx in best_pair)))
+    per_route = max(1, total_remove // 2)
+    removed = []
+    for route_idx in best_pair:
+        route = solution.routes[route_idx]
+        take = min(len(route), per_route)
+        if take <= 0:
+            continue
+        start = max(0, len(route) - take)
+        segment = route[start:]
+        removed.extend(segment)
+        solution.routes[route_idx] = route[:start]
+
     return removed
 
 

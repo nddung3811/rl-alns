@@ -14,16 +14,9 @@ from src.utils.fitness import solution_is_feasible
 from src.utils.initialization import construct_initial_solution
 
 from .base_alns import BaseALNS
-from src.operators.destroy import (
-    neighbor_graph_removal,
-    random_removal,
-    shaw_removal,
-    temporal_outlier_removal,
-    update_neighbor_graph,
-    worst_removal,
-)
+from src.operators.destroy import update_neighbor_graph
 from .evaluation import evaluate_solution
-from src.operators.repair import greedy_insert, regret_insert, smart_regret_insert
+from .rl.operator_utils import curated_actions, route_edges
 
 
 class ALNS(BaseALNS):
@@ -31,40 +24,34 @@ class ALNS(BaseALNS):
 
     def __init__(self, dataset: Any):
         super().__init__(dataset=dataset, elite_size=config.ALNS_BASE_CONFIG["elite_size"])
-        self.destroy_ops = ["random", "shaw", "worst", "neighbor_graph", "temporal_outlier"]
-        self.repair_ops = [
-            greedy_insert,
-            regret_insert,
-            smart_regret_insert,
-        ]
+        self.actions = curated_actions()
+        self.destroy_ops = [a[1] for a in self.actions]
+        self.repair_ops = [a[2] for a in self.actions]
         self.destroy_strength = config.ALNS_DESTROY_STRENGTHS
 
     def initial_solution(self):
         return construct_initial_solution(self.dataset, evaluate_solution)
 
-    def apply_destroy(self, op_name, solution, iteration=0, best_cost=float("inf"), q=None):
-        n_nodes = len(solution.all_nodes())
-        if n_nodes == 0:
-            return []
-
-        if q is None:
-            q = random.randint(1, max(2, int(0.2 * n_nodes)))
-
-        if op_name == "random":
-            return random_removal(solution, q)
-        if op_name == "shaw":
-            return shaw_removal(solution, self.dataset, q, self.relatedness_matrix)
-        if op_name == "worst":
-            return worst_removal(solution, self.dataset, evaluate_solution, q)
-        if op_name == "neighbor_graph":
-            return neighbor_graph_removal(solution, self.dataset, self.neighbor_graph, q, best_cost)
-        if op_name == "temporal_outlier":
-            return temporal_outlier_removal(solution, self.dataset, q)
-        raise ValueError(f"Unknown destroy operator: {op_name}")
+    def apply_destroy(self, destroy_op, solution, best_cost=float("inf"), q=None):
+        name = destroy_op.__name__
+        if name == "weak_route_removal":
+            return destroy_op(solution, self.dataset)
+        if name == "route_removal":
+            return destroy_op(solution)
+        if name == "neighbor_graph_removal":
+            return destroy_op(solution, self.dataset, self.neighbor_graph, q, best_cost)
+        if name == "shaw_removal":
+            return destroy_op(solution, self.dataset, q, self.relatedness_matrix)
+        if name in {"worst_removal", "fuel_marginal_removal"}:
+            return destroy_op(solution, self.dataset, evaluate_solution, q)
+        if name == "random_removal":
+            return destroy_op(solution, q)
+        return destroy_op(solution, self.dataset, q)
 
     def solve(self, iterations=None, **kwargs):
         if iterations is None:
             iterations = config.ALNS_BASE_CONFIG["iterations"]
+        log_every = max(1, int(getattr(config, "RL_PROGRESS_LOG_EVERY", 500)))
 
         t0 = time.time()
         solution = self.initial_solution()
@@ -85,27 +72,51 @@ class ALNS(BaseALNS):
         for iteration in range(iterations):
             old_cost = solution.cost
             prev_best_feasible_cost = best_feasible_cost
+            old_routes = [r[:] for r in solution.routes]
+            old_edges = route_edges(old_routes)
+            original_routes = {node: ri for ri, route in enumerate(old_routes) for node in route}
             candidate = solution.copy()
-            destroy_name = random.choice(self.destroy_ops)
-            repair_op = random.choice(self.repair_ops)
+            action_name, destroy_op, repair_op = random.choice(self.actions)
             n_nodes = len(candidate.all_nodes())
             strength = random.choice(self.destroy_strength) if n_nodes > 0 else 0.0
             q = int(max(1, strength * n_nodes)) if n_nodes > 0 else 0
+            if n_nodes > 0:
+                q_min = max(4, getattr(config, "DESTROY_Q_MIN_ABS", 5))
+                q_max = min(n_nodes, max(q_min, getattr(config, "DESTROY_Q_MAX_ABS", 9)))
+                q_min = min(q_min, q_max)
+                q = max(q_min, min(q_max, q))
+            if destroy_op.__name__ == "boundary_removal":
+                q = max(4, min(7, q))
+            if destroy_op.__name__ == "load_balanced_removal":
+                q = max(3, min(6, q))
+            if destroy_op.__name__ == "route_pair_tail_removal":
+                q = max(4, min(6, q))
+            if destroy_op.__name__ == "feasibility_repair_removal":
+                q = max(2, min(5, q))
 
             removed = self.apply_destroy(
-                destroy_name,
+                destroy_op,
                 candidate,
-                iteration=iteration,
                 best_cost=best_feasible_cost,
                 q=q,
             )
-            self._prepare_repair_context(solution, candidate, removed, destroy_name)
-            candidate = repair_op(candidate, self.dataset, evaluate_solution, removed)
+            self._prepare_repair_context(solution, candidate, removed, destroy_op.__name__)
+            candidate = repair_op(
+                candidate,
+                self.dataset,
+                evaluate_solution,
+                removed,
+                original_routes=original_routes,
+                old_edges=old_edges,
+                old_cost=old_cost,
+            )
             evaluate_solution(candidate, self.dataset)
 
             candidate_cost = candidate.cost
             candidate_is_feasible = solution_is_feasible(candidate.routes, self.dataset)
             improved_best_feasible = False
+            old_used = sum(1 for route in old_routes if route)
+            candidate_used = sum(1 for route in candidate.routes if route)
 
             if candidate_is_feasible:
                 if candidate_cost < best_feasible_cost:
@@ -144,19 +155,31 @@ class ALNS(BaseALNS):
                 "candidate_cost": candidate_cost,
                 "best_before": prev_best_feasible_cost,
                 "best_after": best_feasible_cost,
-                "destroy": destroy_name,
+                "action": action_name,
+                "destroy": destroy_op.__name__,
                 "repair": repair_op.__name__,
                 "strength": strength,
                 "q": q,
                 "accepted": accepted,
                 "candidate_feasible": candidate_is_feasible,
                 "improved_best": improved_best_feasible,
+                "old_used_vessels": old_used,
+                "candidate_used_vessels": candidate_used,
+                "vessel_delta": old_used - candidate_used,
+                "vessel_drop": candidate_used < old_used,
                 "delta_cost": old_cost - candidate_cost if candidate_is_feasible else float("-inf"),
                 "best_delta": prev_best_feasible_cost - best_feasible_cost if improved_best_feasible and math.isfinite(prev_best_feasible_cost) else 0.0,
             })
 
-            if iteration % 50 == 0:
-                print(f"{iteration} | best={best_feasible_cost:.2f} | {destroy_name} + {repair_op.__name__}")
+            if ((iteration + 1) % log_every == 0) or (iteration == iterations - 1):
+                current_feasible = solution_is_feasible(solution.routes, self.dataset)
+                used_vessels = sum(1 for route in solution.routes if route)
+                best_txt = f"{best_feasible_cost:.2f}" if best_feasible_solution is not None else "inf"
+                print(
+                    f"    [ALNS] iter {iteration + 1}/{iterations} | "
+                    f"curr={solution.cost:.2f} | best={best_txt} | "
+                    f"feasible={current_feasible} | used={used_vessels}"
+                )
 
         exec_time = time.time() - t0
         print("best feasible cost:", best_feasible_cost)

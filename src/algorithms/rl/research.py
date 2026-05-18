@@ -395,9 +395,16 @@ class ALNS_RL_Family(_RLCore):
         accepted_ratio = 1.0
         state = self._encode_state(0, novelty, pressure, accepted_ratio)
 
+        log_every = max(1, int(getattr(config, "RL_PROGRESS_LOG_EVERY", 500)))
         for it in range(iterations):
-            if it > 0 and it % 100 == 0:
-                print(f"[ALNS_RL_Family] {it}/{iterations} | best={best_cost:.2f} | mode={mode} | q={q}")
+            if ((it + 1) % log_every == 0) or (it == iterations - 1):
+                used_vessels = sum(1 for route in solution.routes if route)
+                best_txt = f"{best_cost:.2f}" if best_solution is not None else "inf"
+                print(
+                    f"    [ALNS-RL-Family] iter {it + 1}/{iterations} | "
+                    f"curr={solution.cost:.2f} | best={best_txt} | "
+                    f"feasible={current_feasible} | used={used_vessels}"
+                )
             old_cost = solution.cost
             old_routes = [r[:] for r in solution.routes]
             stagnation = it - best_iter
@@ -567,9 +574,16 @@ class ALNS_RL_Direct(_RLCore):
         accepted_ratio = 1.0
         state = self._encode_state(0, novelty, pressure, accepted_ratio)
 
+        log_every = max(1, int(getattr(config, "RL_PROGRESS_LOG_EVERY", 500)))
         for it in range(iterations):
-            if it > 0 and it % 100 == 0:
-                print(f"[ALNS_RL_Direct] {it}/{iterations} | best={best_cost:.2f} | op={op_name} | q={q}")
+            if ((it + 1) % log_every == 0) or (it == iterations - 1):
+                used_vessels = sum(1 for route in solution.routes if route)
+                best_txt = f"{best_cost:.2f}" if best_solution is not None else "inf"
+                print(
+                    f"    [ALNS-RL-Direct] iter {it + 1}/{iterations} | "
+                    f"curr={solution.cost:.2f} | best={best_txt} | "
+                    f"feasible={current_feasible} | used={used_vessels}"
+                )
             old_cost = solution.cost
             old_routes = [r[:] for r in solution.routes]
             stagnation = it - best_iter

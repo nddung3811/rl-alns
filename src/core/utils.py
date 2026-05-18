@@ -2,6 +2,7 @@
 
 import csv
 import math
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
@@ -12,9 +13,9 @@ from src.utils.result_writer import RESULT_FIELDNAMES
 
 def stabilize_seed(*parts) -> int:
     """Generate stable seed from multiple parts."""
-    BASE_SEED = 20260404
+    base_seed = int(os.environ.get("MAIN_BASE_SEED", "20260404"))
     text = "|".join(str(part) for part in parts)
-    return BASE_SEED + sum((idx + 1) * ord(ch) for idx, ch in enumerate(text))
+    return base_seed + sum((idx + 1) * ord(ch) for idx, ch in enumerate(text))
 
 
 def dataset_sort_key(filename: str):

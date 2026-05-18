@@ -12,6 +12,7 @@ from typing import Any, Callable, Optional, Type
 
 import numpy as np
 
+import config
 from src.algorithms.q_learning import ALNS_Q, QLearningOperatorSelector
 from src.algorithms.sarsa import ALNS_SARSA, SARSAOperatorSelector
 
@@ -105,6 +106,32 @@ class RLTrainer:
             "cost_history": result.get("cost_history", []),
         }
 
+    def _print_training_header(self, bootstrap_alns: Any, selector: Any, save_q_table: bool) -> None:
+        dataset_name = getattr(self.dataset, "csv_filename", "dataset")
+        actions = getattr(bootstrap_alns, "actions", [])
+        print("[RL-TRAIN-CONFIG]")
+        print(f"  dataset: {dataset_name}")
+        print(f"  algorithm: {self.algorithm_label} | solver: {self.solver_class.__name__}")
+        print(f"  q_table: {self.q_table_path_base} | save={save_q_table}")
+        print(f"  seeds={self.seeds} | episodes={self.episodes} | iterations/episode={self.iterations}")
+        print(f"  state_count={getattr(bootstrap_alns, 'n_states', 'NA')} | action_count={len(actions)}")
+        print(
+            "  selector: "
+            f"alpha={getattr(selector, 'alpha', 'NA')} | "
+            f"gamma={getattr(selector, 'gamma', 'NA')} | "
+            f"lambda={getattr(selector, 'eligibility_lambda', 'NA')} | "
+            f"tau_start={getattr(selector, 'tau_start', getattr(selector, 'softmax_tau', 'NA'))} | "
+            f"tau_min={getattr(selector, 'tau_min', getattr(selector, 'softmax_tau_min', 'NA'))}"
+        )
+        print(
+            "  bridge: "
+            f"soft_steps={config.ALNS_Q_CONFIG.get('soft_infeasible_max_steps')} | "
+            f"soft_tw={config.ALNS_Q_CONFIG.get('soft_infeasible_tw_hours')} | "
+            f"soft_over={config.ALNS_Q_CONFIG.get('soft_infeasible_overload_ratio')} | "
+            f"strategic_tw={config.ALNS_Q_CONFIG.get('strategic_infeasible_tw_hours')} | "
+            f"strategic_over={config.ALNS_Q_CONFIG.get('strategic_infeasible_overload_ratio')} | "
+            f"accept_prob={config.ALNS_Q_CONFIG.get('strategic_bridge_accept_prob')}"
+        )
     def train(
         self,
         selector: Optional[Any] = None,
@@ -119,13 +146,16 @@ class RLTrainer:
 
         if selector is None:
             selector = self.selector_class(
-                n_destroy=len(bootstrap_alns.destroy_ops),
-                n_repair=len(bootstrap_alns.repair_ops),
-                n_strength=len(bootstrap_alns.destroy_strength),
                 n_states=bootstrap_alns.n_states,
+                n_actions=bootstrap_alns.n_actions,
             )
-            selector.load(self.q_table_path_base)
-            logger.info("Loaded Q-table: %s", self.q_table_path_base)
+            loaded = selector.load(self.q_table_path_base)
+            if loaded:
+                logger.info("Loaded Q-table: %s", self.q_table_path_base)
+            else:
+                logger.info("Starting with fresh Q-table: %s", self.q_table_path_base)
+
+        self._print_training_header(bootstrap_alns, selector, save_q_table)
 
         initial_state = initial_state or {}
         best_result = deepcopy(initial_state.get("best_result"))
@@ -158,6 +188,8 @@ class RLTrainer:
                 result = alns.solve(
                     iterations=self.iterations,
                     diagnostics_label=diagnostics_label or getattr(self.dataset, "csv_filename", "dataset"),
+                    q_autosave_path=self.q_table_path_base if save_q_table else None,
+                    q_autosave_every=int(os.environ.get("MAIN_RL_AUTOSAVE_EVERY", "1000")),
                 )
 
                 if save_q_table:
@@ -232,14 +264,15 @@ class RLTrainer:
 
         if selector is None:
             selector = self.selector_class(
-                n_destroy=len(bootstrap_alns.destroy_ops),
-                n_repair=len(bootstrap_alns.repair_ops),
-                n_strength=len(bootstrap_alns.destroy_strength),
                 n_states=bootstrap_alns.n_states,
+                n_actions=bootstrap_alns.n_actions,
             )
             if (not is_online_eval) and os.path.exists(self.q_table_path_base) and hasattr(selector, "load"):
-                selector.load(self.q_table_path_base)
-                logger.info("Loaded Q-table for evaluation: %s", self.q_table_path_base)
+                loaded = selector.load(self.q_table_path_base)
+                if loaded:
+                    logger.info("Loaded Q-table for evaluation: %s", self.q_table_path_base)
+                else:
+                    logger.warning("Ignoring incompatible Q-table shape: %s", self.q_table_path_base)
             elif not is_online_eval:
                 logger.info("Starting online evaluation with fresh Q-table: %s", self.q_table_path_base)
 

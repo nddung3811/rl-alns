@@ -3,20 +3,24 @@ from __future__ import annotations
 import random
 
 import config
+from src.utils.fitness import route_constraint_report
 
 from src.operators.destroy import (
     bad_edge_removal,
     boundary_removal,
+    feasibility_repair_removal,
     load_balanced_removal,
     neighbor_graph_removal,
     random_removal,
-    route_removal,
+    route_pair_tail_removal,
     shaw_removal,
     time_window_conflict_removal,
+    weak_route_removal,
 )
 from src.operators.repair import (
     fuel_regret_insert,
     regret_insert,
+    route_elimination_chain_insert,
     structural_regret3_insert,
     temporal_corridor_regret,
 )
@@ -35,9 +39,28 @@ def route_edges(routes):
     return edges
 
 
+def topology_edges(routes):
+    """Route-index-free directed edges used for real topology diversity.
+
+    Fleet index matters for cost/feasibility, but rewarding diversity from a
+    pure route-index move encourages fake exploration. Keep route_edges() for
+    repair context; use this function for anti-return/diversity signals.
+    """
+    edges = set()
+    for route in routes:
+        if not route:
+            continue
+        prev = 0
+        for node in route:
+            edges.add((prev, node))
+            prev = node
+        edges.add((prev, 0))
+    return edges
+
+
 def edge_diversity(old_routes, new_routes):
-    old_e = route_edges(old_routes)
-    new_e = route_edges(new_routes)
+    old_e = topology_edges(old_routes)
+    new_e = topology_edges(new_routes)
     if not old_e and not new_e:
         return 0.0
     return 1.0 - len(old_e & new_e) / max(1, len(old_e | new_e))
@@ -67,6 +90,8 @@ def _route_stats(routes, dataset):
     max_load_ratio = 0.0
     total_slack = 0.0
     slack_count = 0
+    total_load_ratio = 0.0
+    route_count = 0
     for route_idx, route in enumerate(routes):
         if not route:
             continue
@@ -77,6 +102,8 @@ def _route_stats(routes, dataset):
         ratio = load / cap
         min_load_ratio = min(min_load_ratio, ratio)
         max_load_ratio = max(max_load_ratio, ratio)
+        total_load_ratio += ratio
+        route_count += 1
 
         time_cursor = float(getattr(config, "WORK_START_TIME", 8.0))
         prev = "depot"
@@ -95,20 +122,53 @@ def _route_stats(routes, dataset):
         "used_vessels": used_vessels,
         "min_load_ratio": min_load_ratio if min_load_ratio != float("inf") else 0.0,
         "max_load_ratio": max_load_ratio,
+        "avg_load_ratio": total_load_ratio / max(1, route_count),
         "avg_slack": avg_slack,
     }
+
+
+ONLINE_STATE_COUNT = 3 * 3 * 3
 
 
 def consolidation_bin(routes, dataset):
     stats = _route_stats(routes, dataset)
     if stats["used_vessels"] < 2:
         return 0
+    fleet_count = len(getattr(dataset, "fleets", [])) if dataset is not None else stats["used_vessels"]
     tiny_route = any(len(route) <= 5 for route in routes if route)
-    # 1 = co kha nang dong bot tau (route rat nho hoac load ratio thap)
-    return 1 if (tiny_route or stats["min_load_ratio"] <= 0.65) else 0
+    weak_route = (
+        stats["min_load_ratio"] <= 0.68
+        or stats.get("avg_load_ratio", 0.0) <= 0.76
+        or (tiny_route and stats["min_load_ratio"] <= 0.82)
+    )
+    if weak_route:
+        return 1
+    if fleet_count > 0 and stats["used_vessels"] < fleet_count:
+        # Already structurally compact and no obvious weak route remains.
+        return 2
+    return 0
 
 
 def pressure_bin(routes, dataset):
+    if dataset is not None:
+        report = route_constraint_report(routes, dataset)
+        total_over = 0.0
+        total_cap = 0.0
+        total_tw = 0.0
+        for vessel in report["vessels"]:
+            if vessel.get("service_points", 0) <= 0:
+                continue
+            cap = max(0.0, vessel["capacity"])
+            total_cap += cap
+            total_over += max(0.0, vessel["load"] - cap)
+            total_tw += max(0.0, vessel["time_window_violation"])
+        over_ratio = total_over / max(1e-9, total_cap) if total_cap > 0 else 0.0
+        if over_ratio > 1e-9 or total_tw > 1e-9:
+            max_over = float(config.ALNS_Q_CONFIG.get("strategic_infeasible_overload_ratio", 0.05))
+            max_tw = float(config.ALNS_Q_CONFIG.get("strategic_infeasible_tw_hours", 2.0))
+            if over_ratio <= max_over and total_tw <= max_tw:
+                return 2
+            return 1
     stats = _route_stats(routes, dataset)
     high_util = stats["max_load_ratio"] >= 0.95
     low_slack = stats["avg_slack"] <= 0.75
@@ -116,7 +176,7 @@ def pressure_bin(routes, dataset):
 
 
 def compute_state(stagnation_steps, old_routes, new_routes, dataset=None):
-    # 12 states = 3 (stagnation) x 2 (consolidation) x 2 (pressure)
+    # 27 states = 3 (stagnation) x 3 (compactness) x 3 (feasibility pressure)
     s_bin = stagnation_bin(stagnation_steps)
     if dataset is None:
         c_bin = 0
@@ -124,15 +184,115 @@ def compute_state(stagnation_steps, old_routes, new_routes, dataset=None):
     else:
         c_bin = consolidation_bin(new_routes, dataset)
         p_bin = pressure_bin(new_routes, dataset)
-    return (s_bin * 2 + c_bin) * 2 + p_bin
+    return (s_bin * 3 + c_bin) * 3 + p_bin
 
 
 def state_components(state):
-    s_bin = int(state) // 4
-    rem = int(state) % 4
-    c_bin = rem // 2
-    p_bin = rem % 2
+    s_bin = int(state) // 9
+    rem = int(state) % 9
+    c_bin = rem // 3
+    p_bin = rem % 3
     return s_bin, c_bin, p_bin
+
+
+TRAINVAL_STATE_COUNT = 4 * 3 * 3 * 3 * 3
+
+
+def trainval_stagnation_bin(stagnation_steps):
+    b1, b2 = config.ALNS_Q_CONFIG.get("stagnation_bins", (400, 2500))
+    if stagnation_steps <= b1:
+        return 0
+    if stagnation_steps <= b2:
+        return 1
+    if stagnation_steps <= 2 * b2:
+        return 2
+    return 3
+
+
+def trainval_compaction_bin(routes, dataset):
+    stats = _route_stats(routes, dataset)
+    fleet_count = len(getattr(dataset, "fleets", [])) if dataset is not None else stats["used_vessels"]
+    weak_route = stats["min_load_ratio"] <= 0.68 or stats["avg_load_ratio"] <= 0.76
+    if weak_route:
+        return 0
+    if fleet_count > 0 and stats["used_vessels"] < fleet_count:
+        # Already compacted and no obvious weak route remains.
+        return 2
+    return 1
+
+
+def trainval_pressure_bin(routes, dataset):
+    stats = _route_stats(routes, dataset)
+    if stats["max_load_ratio"] >= 0.97 or stats["avg_slack"] <= 0.50:
+        return 2
+    if stats["max_load_ratio"] >= 0.90 or stats["avg_slack"] <= 1.25:
+        return 1
+    return 0
+
+
+def trainval_feasibility_bin(routes, dataset):
+    if dataset is None:
+        return 0
+    report = route_constraint_report(routes, dataset)
+    total_over = 0.0
+    total_cap = 0.0
+    total_tw = 0.0
+    for vessel in report["vessels"]:
+        if vessel.get("service_points", 0) <= 0:
+            continue
+        cap = max(0.0, vessel["capacity"])
+        total_cap += cap
+        total_over += max(0.0, vessel["load"] - cap)
+        total_tw += max(0.0, vessel["time_window_violation"])
+    over_ratio = total_over / max(1e-9, total_cap) if total_cap > 0 else 1.0
+    if over_ratio <= 1e-9 and total_tw <= 1e-9:
+        return 0
+    if (
+        over_ratio <= float(config.ALNS_Q_CONFIG.get("strategic_infeasible_overload_ratio", 0.05))
+        and total_tw <= float(config.ALNS_Q_CONFIG.get("strategic_infeasible_tw_hours", 2.0))
+    ):
+        return 1
+    return 2
+
+
+def trainval_topology_bin(old_routes, new_routes):
+    div = edge_diversity(old_routes, new_routes)
+    if div < 0.08:
+        return 0
+    if div < 0.28:
+        return 1
+    return 2
+
+
+def compute_trainval_state(stagnation_steps, old_routes, new_routes, dataset=None):
+    """Richer train/validation/test state for offline-trained tabular RL.
+
+    Keep online RL compact at 27 states, but give train-val-test enough context
+    to learn route compaction, repair pressure, and topology movement. The size
+    is intentionally bounded (324 states) to avoid an unlearnable Q-table.
+    """
+    s = trainval_stagnation_bin(stagnation_steps)
+    if dataset is None:
+        c = p = f = 0
+    else:
+        c = trainval_compaction_bin(new_routes, dataset)
+        p = trainval_pressure_bin(new_routes, dataset)
+        f = trainval_feasibility_bin(new_routes, dataset)
+    t = trainval_topology_bin(old_routes, new_routes)
+    return (((s * 3 + c) * 3 + p) * 3 + f) * 3 + t
+
+
+def trainval_state_components(state):
+    value = int(state)
+    t = value % 3
+    value //= 3
+    f = value % 3
+    value //= 3
+    p = value % 3
+    value //= 3
+    c = value % 3
+    s = value // 3
+    return s, c, p, f, t
 
 
 def choose_destroy_q(n_debris):
@@ -144,16 +304,15 @@ def choose_destroy_q(n_debris):
 
 
 def curated_actions():
-    # Curated 20 actions: khai thac la chinh, nhung van co slot de thoat ket.
+    # Curated structural actions shared by RL, Adaptive, and random ALNS.
+    # The pool is intentionally compact but not forced to 20 actions.
     return [
         ("load_balanced+regret2", load_balanced_removal, regret_insert),
         ("load_balanced+temporal_corridor", load_balanced_removal, temporal_corridor_regret),
-        ("load_balanced+struct_regret3", load_balanced_removal, structural_regret3_insert),
-        ("route+regret2", route_removal, regret_insert),
-        ("route+temporal_corridor", route_removal, temporal_corridor_regret),
-        ("route+struct_regret3", route_removal, structural_regret3_insert),
+        ("route+regret2", weak_route_removal, regret_insert),
+        ("bad_edge+temporal_corridor", bad_edge_removal, temporal_corridor_regret),
+        ("route+elimination_chain", weak_route_removal, route_elimination_chain_insert),
         ("shaw+regret2", shaw_removal, regret_insert),
-        ("shaw+struct_regret3", shaw_removal, structural_regret3_insert),
         ("shaw+temporal_corridor", shaw_removal, temporal_corridor_regret),
         ("neighbor_graph+regret2", neighbor_graph_removal, regret_insert),
         ("neighbor_graph+struct_regret3", neighbor_graph_removal, structural_regret3_insert),
@@ -165,7 +324,10 @@ def curated_actions():
         ("boundary+temporal_corridor", boundary_removal, temporal_corridor_regret),
         ("random+regret2", random_removal, regret_insert),
         ("random+temporal_corridor", random_removal, temporal_corridor_regret),
-        ("route+fuel_regret", route_removal, fuel_regret_insert),
+        ("load_balanced+fuel_regret", load_balanced_removal, fuel_regret_insert),
+        ("feas_repair+regret2", feasibility_repair_removal, regret_insert),
+        ("feas_repair+temporal_corridor", feasibility_repair_removal, temporal_corridor_regret),
+        ("feas_repair+struct_regret3", feasibility_repair_removal, structural_regret3_insert),
     ]
 
 

@@ -72,7 +72,7 @@ def collect_data(round_num, mix_ratios):
     buffer = []
     
     # Load base Q-table if round > 1
-    base_selector = QLearningOperatorSelector(n_states=9, n_actions=len(curated_actions()))
+    base_selector = QLearningOperatorSelector(n_states=12, n_actions=len(curated_actions()))
     if round_num > 1:
         q_path = f"data/models/dagger_round_{round_num-1}_q.npz"
         if os.path.exists(q_path):
