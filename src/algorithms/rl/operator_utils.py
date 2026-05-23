@@ -149,20 +149,25 @@ def consolidation_bin(routes, dataset):
     return 0
 
 
-def pressure_bin(routes, dataset):
+def _pressure_metrics(report):
+    total_over = 0.0
+    total_cap = 0.0
+    total_tw = 0.0
+    for vessel in report["vessels"]:
+        if vessel.get("service_points", 0) <= 0:
+            continue
+        cap = max(0.0, vessel["capacity"])
+        total_cap += cap
+        total_over += max(0.0, vessel["load"] - cap)
+        total_tw += max(0.0, vessel["time_window_violation"])
+    over_ratio = total_over / max(1e-9, total_cap) if total_cap > 0 else 0.0
+    return over_ratio, total_tw
+
+
+def pressure_bin(routes, dataset, report=None):
     if dataset is not None:
-        report = route_constraint_report(routes, dataset)
-        total_over = 0.0
-        total_cap = 0.0
-        total_tw = 0.0
-        for vessel in report["vessels"]:
-            if vessel.get("service_points", 0) <= 0:
-                continue
-            cap = max(0.0, vessel["capacity"])
-            total_cap += cap
-            total_over += max(0.0, vessel["load"] - cap)
-            total_tw += max(0.0, vessel["time_window_violation"])
-        over_ratio = total_over / max(1e-9, total_cap) if total_cap > 0 else 0.0
+        report = report if report is not None else route_constraint_report(routes, dataset)
+        over_ratio, total_tw = _pressure_metrics(report)
         if over_ratio > 1e-9 or total_tw > 1e-9:
             max_over = float(config.ALNS_Q_CONFIG.get("strategic_infeasible_overload_ratio", 0.05))
             max_tw = float(config.ALNS_Q_CONFIG.get("strategic_infeasible_tw_hours", 2.0))
@@ -170,12 +175,16 @@ def pressure_bin(routes, dataset):
                 return 2
             return 1
     stats = _route_stats(routes, dataset)
-    high_util = stats["max_load_ratio"] >= 0.95
-    low_slack = stats["avg_slack"] <= 0.75
+    # A route close to capacity is normal in good solutions. Mark pressure only
+    # when the feasible solution is genuinely tight; otherwise most good states
+    # collapse into the same pressure bucket and the selector cannot separate
+    # local refinement from real feasibility risk.
+    high_util = stats["max_load_ratio"] >= 0.985
+    low_slack = stats["avg_slack"] <= 0.35
     return 1 if (high_util or low_slack) else 0
 
 
-def compute_state(stagnation_steps, old_routes, new_routes, dataset=None):
+def compute_state(stagnation_steps, old_routes, new_routes, dataset=None, report=None):
     # 27 states = 3 (stagnation) x 3 (compactness) x 3 (feasibility pressure)
     s_bin = stagnation_bin(stagnation_steps)
     if dataset is None:
@@ -183,7 +192,7 @@ def compute_state(stagnation_steps, old_routes, new_routes, dataset=None):
         p_bin = 0
     else:
         c_bin = consolidation_bin(new_routes, dataset)
-        p_bin = pressure_bin(new_routes, dataset)
+        p_bin = pressure_bin(new_routes, dataset, report=report)
     return (s_bin * 3 + c_bin) * 3 + p_bin
 
 
@@ -230,21 +239,11 @@ def trainval_pressure_bin(routes, dataset):
     return 0
 
 
-def trainval_feasibility_bin(routes, dataset):
+def trainval_feasibility_bin(routes, dataset, report=None):
     if dataset is None:
         return 0
-    report = route_constraint_report(routes, dataset)
-    total_over = 0.0
-    total_cap = 0.0
-    total_tw = 0.0
-    for vessel in report["vessels"]:
-        if vessel.get("service_points", 0) <= 0:
-            continue
-        cap = max(0.0, vessel["capacity"])
-        total_cap += cap
-        total_over += max(0.0, vessel["load"] - cap)
-        total_tw += max(0.0, vessel["time_window_violation"])
-    over_ratio = total_over / max(1e-9, total_cap) if total_cap > 0 else 1.0
+    report = report if report is not None else route_constraint_report(routes, dataset)
+    over_ratio, total_tw = _pressure_metrics(report)
     if over_ratio <= 1e-9 and total_tw <= 1e-9:
         return 0
     if (
@@ -264,7 +263,7 @@ def trainval_topology_bin(old_routes, new_routes):
     return 2
 
 
-def compute_trainval_state(stagnation_steps, old_routes, new_routes, dataset=None):
+def compute_trainval_state(stagnation_steps, old_routes, new_routes, dataset=None, report=None):
     """Richer train/validation/test state for offline-trained tabular RL.
 
     Keep online RL compact at 27 states, but give train-val-test enough context
@@ -277,7 +276,7 @@ def compute_trainval_state(stagnation_steps, old_routes, new_routes, dataset=Non
     else:
         c = trainval_compaction_bin(new_routes, dataset)
         p = trainval_pressure_bin(new_routes, dataset)
-        f = trainval_feasibility_bin(new_routes, dataset)
+        f = trainval_feasibility_bin(new_routes, dataset, report=report)
     t = trainval_topology_bin(old_routes, new_routes)
     return (((s * 3 + c) * 3 + p) * 3 + f) * 3 + t
 

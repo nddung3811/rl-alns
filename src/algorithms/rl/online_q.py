@@ -4,6 +4,7 @@ import math
 import os
 import random
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
@@ -262,7 +263,50 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                 allowed = filtered
         return allowed if allowed else list(range(self.n_actions))
 
-    def _action_bias(self, action_id, state, stagnation, no_drop_streak, compact_refine_steps=0):
+    def _recent_rates(self, recent_outcomes):
+        n = max(1, len(recent_outcomes))
+        accepted = sum(1 for r in recent_outcomes if r.get("accepted"))
+        improved = sum(1 for r in recent_outcomes if r.get("improved_best"))
+        drop_attempts = sum(1 for r in recent_outcomes if r.get("candidate_drop"))
+        drop_rejects = sum(1 for r in recent_outcomes if r.get("candidate_drop") and not r.get("accepted"))
+        return {
+            "accepted_no_best_rate": max(0.0, accepted - improved) / n,
+            "best_improve_rate": improved / n,
+            "candidate_drop_reject_rate": drop_rejects / max(1, drop_attempts),
+            "topology_change_attempt_rate": drop_attempts / n,
+        }
+
+    def _search_phase_signal(self, stagnation, recent_outcomes, compact_refine_steps=0):
+        if compact_refine_steps > 0:
+            return 3  # post_escape_refine
+        rates = self._recent_rates(recent_outcomes)
+        if rates["best_improve_rate"] > 0.0:
+            return 0  # improving
+        b1, b2 = config.ALNS_Q_CONFIG.get("stagnation_bins", (800, 4000))
+        if (
+            stagnation >= b1
+            and rates["accepted_no_best_rate"] >= float(config.ALNS_Q_CONFIG.get("exhausted_accept_rate", 0.12))
+        ):
+            if (
+                rates["topology_change_attempt_rate"] > 0.01
+                and rates["candidate_drop_reject_rate"] >= float(config.ALNS_Q_CONFIG.get("topology_blocked_reject_rate", 0.70))
+            ):
+                return 2  # topology_blocked
+            return 1  # local_plateau
+        if stagnation >= b2:
+            return 1
+        return 0
+
+    def _action_bias(
+        self,
+        action_id,
+        state,
+        stagnation,
+        no_drop_streak,
+        compact_refine_steps=0,
+        bridge_fail_streak=0,
+        search_phase_signal=0,
+    ):
         s_bin, c_bin, p_bin = state_components(state)
         action_name, destroy_op, _ = self.actions[action_id]
         dname = destroy_op.__name__
@@ -322,7 +366,7 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
             # but stop letting route-drop dominate the selector.
             if dname in ROUTE_DESTROY_NAMES:
                 bias -= 0.42
-        if s_bin == 0 and stagnation < int(config.ALNS_Q_CONFIG.get("stagnation_bins", (400, 2500))[0]):
+        if s_bin == 0 and stagnation < int(config.ALNS_Q_CONFIG.get("stagnation_bins", (800, 4000))[0]):
             if dname == "random_removal":
                 bias -= 0.18
 
@@ -336,12 +380,54 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
             if "struct_regret3" in action_name or "fuel_regret" in action_name:
                 bias -= 0.22
 
+        if bridge_fail_streak >= int(config.ALNS_Q_CONFIG.get("bridge_fail_threshold", 2)):
+            if dname in ROUTE_DESTROY_NAMES:
+                bias -= 0.65
+            if dname == "load_balanced_removal":
+                bias -= 0.25
+            if dname in {"shaw_removal", "neighbor_graph_removal", "bad_edge_removal", "boundary_removal", "time_window_conflict_removal"}:
+                bias += 0.28
+            if action_name.endswith("+regret2"):
+                bias += 0.12
+
+        if search_phase_signal == 1:
+            # Local exploitation is producing accepted moves but no new best:
+            # move probability mass toward deeper topology-aware refinement.
+            if dname in {"shaw_removal", "neighbor_graph_removal", "boundary_removal", "route_pair_tail_removal"}:
+                bias += 0.34
+            if dname in {"time_window_conflict_removal", "feasibility_repair_removal"} and p_bin == 0:
+                bias -= 0.22
+            if dname == "bad_edge_removal":
+                bias += 0.10
+        elif search_phase_signal == 2:
+            # Route-drop/topology-changing candidates are being rejected; keep
+            # them available but shift toward operators that can repair bridges.
+            if dname in {"shaw_removal", "neighbor_graph_removal", "boundary_removal", "feasibility_repair_removal"}:
+                bias += 0.38
+            if dname in ROUTE_DESTROY_NAMES or dname == "load_balanced_removal":
+                bias += 0.14
+            if "temporal_corridor" in action_name or action_name.endswith("+regret2"):
+                bias += 0.12
+        elif search_phase_signal == 3:
+            if dname in ROUTE_DESTROY_NAMES or dname == "load_balanced_removal":
+                bias -= 0.50
+            if dname in {"shaw_removal", "neighbor_graph_removal", "boundary_removal", "bad_edge_removal"}:
+                bias += 0.36
+
         # uu tien nhe cac combo regret2 de on dinh chat luong.
         if action_name.endswith("+regret2"):
             bias += 0.06
         return float(bias)
 
-    def _soft_mode_weights(self, state, stagnation, no_drop_streak, compact_refine_steps=0):
+    def _soft_mode_weights(
+        self,
+        state,
+        stagnation,
+        no_drop_streak,
+        compact_refine_steps=0,
+        bridge_fail_streak=0,
+        search_phase_signal=0,
+    ):
         s_bin, c_bin, p_bin = state_components(state)
         w = {"consolidate": 0.30, "refine": 0.50, "escape": 0.20}
         if c_bin == 1:
@@ -360,7 +446,7 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
             w["escape"] += 0.30
             w["refine"] += 0.10
             w["consolidate"] -= 0.25
-        if stagnation <= int(config.ALNS_Q_CONFIG.get("stagnation_bins", (400, 2500))[0]):
+        if stagnation <= int(config.ALNS_Q_CONFIG.get("stagnation_bins", (800, 4000))[0]):
             w["refine"] += 0.10
             w["escape"] -= 0.05
         if compact_refine_steps > 0:
@@ -369,6 +455,24 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
             w["escape"] -= 0.05
 
         # lower bound de khong mode nao bi triệt tiêu hoàn toàn
+        if bridge_fail_streak >= int(config.ALNS_Q_CONFIG.get("bridge_fail_threshold", 2)):
+            w["refine"] += 0.45
+            w["escape"] += 0.15
+            w["consolidate"] -= 0.45
+
+        if search_phase_signal == 1:
+            w["refine"] += 0.35
+            w["escape"] += 0.10
+            w["consolidate"] -= 0.15
+        elif search_phase_signal == 2:
+            w["refine"] += 0.30
+            w["escape"] += 0.20
+            w["consolidate"] += 0.05
+        elif search_phase_signal == 3:
+            w["refine"] += 0.50
+            w["consolidate"] -= 0.35
+            w["escape"] -= 0.05
+
         for k in w:
             w[k] = max(0.05, float(w[k]))
         norm = sum(w.values())
@@ -395,19 +499,43 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
         bonus += mode_weights["escape"] * (0.30 if dname in escape_ops else -0.04)
         return float(bonus)
 
-    def _select_action(self, state, allowed_action_ids, stagnation, no_drop_streak, compact_refine_steps=0):
+    def _select_action(
+        self,
+        state,
+        allowed_action_ids,
+        stagnation,
+        no_drop_streak,
+        compact_refine_steps=0,
+        bridge_fail_streak=0,
+        search_phase_signal=0,
+    ):
         if not allowed_action_ids:
             return self.selector.random_action()
         tau = max(1e-6, self.selector.softmax_tau)
         q_row = self.selector.Q[state]
-        mode_weights = self._soft_mode_weights(state, stagnation, no_drop_streak, compact_refine_steps)
+        mode_weights = self._soft_mode_weights(
+            state,
+            stagnation,
+            no_drop_streak,
+            compact_refine_steps,
+            bridge_fail_streak,
+            search_phase_signal,
+        )
         selected_mode = max(mode_weights.items(), key=lambda kv: kv[1])[0]
         logits = []
         ids = []
         for aid in allowed_action_ids:
             score = (
                 q_row[aid]
-                + self._action_bias(aid, state, stagnation, no_drop_streak, compact_refine_steps)
+                + self._action_bias(
+                    aid,
+                    state,
+                    stagnation,
+                    no_drop_streak,
+                    compact_refine_steps,
+                    bridge_fail_streak,
+                    search_phase_signal,
+                )
                 + self._mode_bonus(aid, mode_weights)
             )
             logits.append(score)
@@ -440,6 +568,154 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
             return None
         return {"action_id": random.choice(neighbor_candidates), "mode": "early_neighbor_probe"}
 
+    def _bridge_repair_action_ids(self):
+        repair_destroy_names = {
+            "feasibility_repair_removal",
+            "shaw_removal",
+            "neighbor_graph_removal",
+            "bad_edge_removal",
+            "boundary_removal",
+            "time_window_conflict_removal",
+        }
+        return [
+            idx
+            for idx, (_, destroy_op, _) in enumerate(self.actions)
+            if destroy_op.__name__ in repair_destroy_names
+        ]
+
+    def _is_bridge_recoverable(self, old_routes, candidate_routes, over_ratio, tw_hours):
+        if not bool(config.ALNS_Q_CONFIG.get("bridge_recovery_enabled", True)):
+            return False
+        old_used = sum(1 for r in old_routes if r)
+        new_used = sum(1 for r in candidate_routes if r)
+        if new_used >= old_used:
+            return False
+        max_over = float(config.ALNS_Q_CONFIG.get("bridge_recovery_overload_ratio", 0.08))
+        max_tw = float(config.ALNS_Q_CONFIG.get("bridge_recovery_tw_hours", 8.0))
+        return over_ratio <= max_over and tw_hours <= max_tw
+
+    def _recover_compact_bridge(
+        self,
+        bridge_solution,
+        old_routes,
+        best_feasible_cost,
+        iteration,
+        total_iterations,
+        stagnation,
+        no_drop_streak,
+    ):
+        """Bounded RL-only repair rollout for fewer-route infeasible bridges."""
+        max_steps = int(config.ALNS_Q_CONFIG.get("bridge_recovery_steps", 12))
+        if max_steps <= 0:
+            return bridge_solution, 0, [], False
+
+        repair_ids = self._bridge_repair_action_ids()
+        if not repair_ids:
+            return bridge_solution, 0, [], False
+
+        current = bridge_solution.copy()
+        evaluate_solution(current, self.dataset)
+        current_report = route_constraint_report(current.routes, self.dataset)
+        current_over, current_tw = self._soft_infeasible_metrics(current.routes, report=current_report)
+        current_score = current_tw + 20.0 * current_over
+        trace = []
+        no_progress_steps = 0
+        min_progress = float(config.ALNS_Q_CONFIG.get("bridge_recovery_min_progress", 0.05))
+        max_no_progress = int(config.ALNS_Q_CONFIG.get("bridge_recovery_max_no_progress", 2))
+
+        for _ in range(max_steps):
+            if solution_is_feasible(current.routes, self.dataset):
+                return current, len(trace), trace, True
+
+            repair_state = compute_state(
+                max(0, stagnation),
+                old_routes,
+                current.routes,
+                self.dataset,
+                report=current_report,
+            )
+            allowed = [
+                idx
+                for idx in self._allowed_action_ids(
+                    repair_state,
+                    iteration,
+                    total_iterations,
+                    has_feasible=True,
+                    in_repair_window=True,
+                )
+                if idx in repair_ids
+            ] or repair_ids
+
+            sel = self._select_action(repair_state, allowed, stagnation, no_drop_streak, compact_refine_steps=0)
+            aid = sel["action_id"]
+            action_name, destroy_op, repair_op = self.actions[aid]
+            trace.append(action_name)
+
+            q = max(2, min(6, self._choose_destroy_q(repair_state)))
+            if destroy_op.__name__ == "feasibility_repair_removal":
+                q = max(2, min(5, q))
+            elif destroy_op.__name__ in {"boundary_removal", "time_window_conflict_removal"}:
+                q = max(3, min(6, q))
+
+            trial = current.copy()
+            trial_old_routes = [r[:] for r in current.routes]
+            trial_old_edges = route_edges(trial_old_routes)
+            original_routes = {node: ri for ri, route in enumerate(trial_old_routes) for node in route}
+            removed = self._apply_destroy(
+                destroy_op,
+                trial,
+                q,
+                best_feasible_cost,
+                prioritize_consolidation=False,
+            )
+            self._prepare_repair_context(current, trial, removed, destroy_op.__name__)
+            trial = repair_op(
+                trial,
+                self.dataset,
+                evaluate_solution,
+                removed,
+                original_routes=original_routes,
+                old_edges=trial_old_edges,
+                old_cost=current.cost,
+                forbid_empty_route_insert=True,
+            )
+            evaluate_solution(trial, self.dataset)
+            trial_report = route_constraint_report(trial.routes, self.dataset)
+            trial_over, trial_tw = self._soft_infeasible_metrics(trial.routes, report=trial_report)
+            trial_score = trial_tw + 20.0 * trial_over
+            trial_feasible = solution_is_feasible(trial.routes, self.dataset)
+
+            next_repair_state = compute_state(
+                max(0, stagnation),
+                old_routes,
+                trial.routes,
+                self.dataset,
+                report=trial_report,
+            )
+            progress = current_score - trial_score
+            repair_reward = float(np.clip(0.45 * progress, -1.2, 1.8))
+            if trial_feasible:
+                repair_reward += 3.0
+            elif progress <= 0.0:
+                repair_reward -= 0.25
+            self.selector.update(repair_state, aid, repair_reward, next_repair_state)
+
+            if trial_feasible:
+                return trial, len(trace), trace, True
+
+            accept_repair = progress >= min_progress or trial.cost < current.cost
+            if accept_repair:
+                current = trial
+                current_report = trial_report
+                current_score = trial_score
+                no_progress_steps = 0
+            else:
+                no_progress_steps += 1
+                if no_progress_steps >= max_no_progress:
+                    break
+
+        return current, len(trace), trace, solution_is_feasible(current.routes, self.dataset)
+
     def _reward(
         self,
         old_cost,
@@ -460,6 +736,8 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
         bridge_quality=0.0,
         old_feasible=True,
         compact_class="not_compact",
+        bridge_recovered=False,
+        search_phase_signal=0,
     ):
         delta = (old_cost - candidate_cost) / max(abs(old_cost), 1e-9)
         if old_feasible:
@@ -492,6 +770,8 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
             reward += 0.45
         if candidate_feasible and improved_best:
             reward += 8.0
+        if bridge_recovered and candidate_feasible:
+            reward += 2.0
         if accepted:
             if compact_class == "compact_good":
                 reward += 0.75
@@ -537,14 +817,29 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
             reward -= 1.1
         if accepted and novelty < 0.05 and removed_count >= 4:
             reward -= 0.35
-        if stagnation_steps >= int(config.ALNS_Q_CONFIG.get("stagnation_bins", (400, 2500))[1]) and accepted and novelty >= 0.20:
+        if stagnation_steps >= int(config.ALNS_Q_CONFIG.get("stagnation_bins", (800, 4000))[1]) and accepted and novelty >= 0.20:
             reward += 0.35
+        if (
+            search_phase_signal in {1, 2}
+            and accepted
+            and candidate_feasible
+            and not improved_best
+            and new_used == old_used
+        ):
+            reward -= float(config.ALNS_Q_CONFIG.get("plateau_fake_exploit_penalty", 0.25))
+        if (
+            search_phase_signal == 2
+            and new_used < old_used
+            and not candidate_feasible
+            and (infeasible_bridge_accepted or compact_class in {"compact_bridge_light", "compact_bridge"})
+        ):
+            reward += float(config.ALNS_Q_CONFIG.get("topology_bridge_reward", 0.35))
         clip_low = float(config.ALNS_Q_CONFIG.get("reward_clip_low", -6.0))
         clip_high = float(config.ALNS_Q_CONFIG.get("reward_clip_high", 12.0))
         return float(np.clip(reward, clip_low, clip_high))
 
-    def _soft_infeasible_metrics(self, routes):
-        report = route_constraint_report(routes, self.dataset)
+    def _soft_infeasible_metrics(self, routes, report=None):
+        report = report if report is not None else route_constraint_report(routes, self.dataset)
         total_over = 0.0
         total_cap = 0.0
         total_tw = 0.0
@@ -609,12 +904,13 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
         )
         return self.accept(candidate_cost, old_cost, bridge_temp)
 
-    def _is_soft_infeasible_after_drop(self, old_routes, candidate_routes):
+    def _is_soft_infeasible_after_drop(self, old_routes, candidate_routes, over_ratio=None, tw_hours=None):
         old_used = sum(1 for r in old_routes if r)
         new_used = sum(1 for r in candidate_routes if r)
         if new_used >= old_used:
             return False
-        over_ratio, tw_hours = self._soft_infeasible_metrics(candidate_routes)
+        if over_ratio is None or tw_hours is None:
+            over_ratio, tw_hours = self._soft_infeasible_metrics(candidate_routes)
         max_over = float(config.ALNS_Q_CONFIG.get("soft_infeasible_overload_ratio", 0.02))
         max_tw = float(config.ALNS_Q_CONFIG.get("soft_infeasible_tw_hours", 0.30))
         return (over_ratio <= max_over) and (tw_hours <= max_tw)
@@ -644,6 +940,7 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
         if current_feasible:
             self._store_elite(elite_pool, solution)
         best_iter = 0
+        true_best_iter = 0
         state = compute_state(0, solution.routes, solution.routes, self.dataset)
         temperature = cfg.initial_temperature
         history = []
@@ -655,6 +952,9 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
         signature_window = int(config.ALNS_Q_CONFIG.get("signature_window", 80))
         no_drop_streak = 0
         compact_refine_steps = 0
+        bridge_fail_streak = 0
+        exhausted_window = int(config.ALNS_Q_CONFIG.get("exhausted_window", 500))
+        recent_outcomes = deque(maxlen=max(50, exhausted_window))
 
         for ep in range(episodes):
             for step in range(steps_per_episode):
@@ -663,7 +963,13 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                 old_routes = [r[:] for r in solution.routes]
                 old_edges = route_edges(old_routes)
                 original_routes = {node: ri for ri, route in enumerate(old_routes) for node in route}
-                stagnation = iteration - best_iter
+                stagnation = iteration - true_best_iter
+                search_phase_signal = self._search_phase_signal(
+                    stagnation,
+                    recent_outcomes,
+                    compact_refine_steps=compact_refine_steps,
+                )
+                phase_rates = self._recent_rates(recent_outcomes)
                 has_feasible = current_feasible or (best_feasible_solution is not None)
                 allowed_actions = self._allowed_action_ids(
                     state,
@@ -680,7 +986,15 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                 elif iteration < int(cfg.warmup_fraction * max(1, episodes * steps_per_episode)):
                     sel = self.selector.random_action(allowed_actions)
                 else:
-                    sel = self._select_action(state, allowed_actions, stagnation, no_drop_streak, compact_refine_steps)
+                    sel = self._select_action(
+                        state,
+                        allowed_actions,
+                        stagnation,
+                        no_drop_streak,
+                        compact_refine_steps,
+                        bridge_fail_streak,
+                        search_phase_signal,
+                    )
                 action_id = sel["action_id"]
                 action_freq[action_id] += 1
                 action_name, destroy_op, repair_op = self.actions[action_id]
@@ -701,7 +1015,7 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                     soft_consolidate_prob = 0.72
                 elif c_bin == 1:
                     soft_consolidate_prob = 0.45
-                if no_drop_streak >= no_drop_limit:
+                if no_drop_streak >= no_drop_limit or bridge_fail_streak >= int(config.ALNS_Q_CONFIG.get("bridge_fail_threshold", 2)):
                     soft_consolidate_prob = min(soft_consolidate_prob, 0.25)
                 prioritize_consolidation = random.random() < soft_consolidate_prob
 
@@ -726,8 +1040,10 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                 )
                 evaluate_solution(candidate, self.dataset)
                 candidate_feasible = solution_is_feasible(candidate.routes, self.dataset)
-                old_over_ratio, old_tw_hours = self._soft_infeasible_metrics(old_routes)
-                candidate_over_ratio, candidate_tw_hours = self._soft_infeasible_metrics(candidate.routes)
+                old_report = route_constraint_report(old_routes, self.dataset)
+                candidate_report = route_constraint_report(candidate.routes, self.dataset)
+                old_over_ratio, old_tw_hours = self._soft_infeasible_metrics(old_routes, report=old_report)
+                candidate_over_ratio, candidate_tw_hours = self._soft_infeasible_metrics(candidate.routes, report=candidate_report)
                 candidate_novelty = edge_diversity(old_routes, candidate.routes)
                 old_violation_score = old_tw_hours + 20.0 * old_over_ratio
                 candidate_violation_score = candidate_tw_hours + 20.0 * candidate_over_ratio
@@ -738,6 +1054,52 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                     candidate_over_ratio / max(max_over, 1e-9)
                     + candidate_tw_hours / max(max_tw, 1e-9)
                 )
+                old_used = sum(1 for r in old_routes if r)
+                new_used = sum(1 for r in candidate.routes if r)
+                vessel_drop = new_used < old_used
+                bridge_repair_attempts = 0
+                bridge_repair_trace = []
+                bridge_recovered = False
+
+                if (
+                    vessel_drop
+                    and not candidate_feasible
+                    and self._is_bridge_recoverable(
+                        old_routes,
+                        candidate.routes,
+                        candidate_over_ratio,
+                        candidate_tw_hours,
+                    )
+                ):
+                    recovered, bridge_repair_attempts, bridge_repair_trace, bridge_recovered = (
+                        self._recover_compact_bridge(
+                            candidate,
+                            old_routes,
+                            best_feasible_cost,
+                            iteration,
+                            episodes * steps_per_episode,
+                            stagnation,
+                            no_drop_streak,
+                        )
+                    )
+                    if bridge_recovered:
+                        candidate = recovered
+                        evaluate_solution(candidate, self.dataset)
+                        candidate_feasible = solution_is_feasible(candidate.routes, self.dataset)
+                        candidate_report = route_constraint_report(candidate.routes, self.dataset)
+                        candidate_over_ratio, candidate_tw_hours = self._soft_infeasible_metrics(
+                            candidate.routes,
+                            report=candidate_report,
+                        )
+                        candidate_novelty = edge_diversity(old_routes, candidate.routes)
+                        candidate_violation_score = candidate_tw_hours + 20.0 * candidate_over_ratio
+                        violation_progress = old_violation_score - candidate_violation_score
+                        bridge_quality = (
+                            candidate_over_ratio / max(max_over, 1e-9)
+                            + candidate_tw_hours / max(max_tw, 1e-9)
+                        )
+                        new_used = sum(1 for r in candidate.routes if r)
+                        vessel_drop = new_used < old_used
 
                 prev_best_feasible_cost = best_feasible_cost
                 improved_best = False
@@ -745,11 +1107,9 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                     best_feasible_solution = candidate.copy()
                     best_feasible_cost = candidate.cost
                     best_iter = iteration
+                    true_best_iter = iteration
                     improved_best = True
 
-                old_used = sum(1 for r in old_routes if r)
-                new_used = sum(1 for r in candidate.routes if r)
-                vessel_drop = new_used < old_used
                 compact_class = self._compact_candidate_class(
                     candidate_feasible,
                     old_used,
@@ -765,7 +1125,12 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                 if candidate_feasible and not current_feasible:
                     accepted = True
                 elif current_feasible and not candidate_feasible:
-                    if self._is_soft_infeasible_after_drop(old_routes, candidate.routes):
+                    if self._is_soft_infeasible_after_drop(
+                        old_routes,
+                        candidate.routes,
+                        over_ratio=candidate_over_ratio,
+                        tw_hours=candidate_tw_hours,
+                    ):
                         accepted = True
                         if soft_repair_steps == 0:
                             soft_anchor = solution.copy()
@@ -827,12 +1192,14 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                     accepted = self.accept(candidate.cost, old_cost, max(temperature, 1e-9))
                 if accepted and candidate_feasible and (candidate.cost >= old_cost * 0.9999) and candidate_novelty < 0.03:
                     accepted = False
+                bridge_failed = vessel_drop and (not candidate_feasible) and (not bridge_recovered)
 
                 candidate_routes = [r[:] for r in candidate.routes]
                 if accepted:
                     solution = candidate
                     current_feasible = candidate_feasible
                     env_routes = candidate_routes
+                    env_report = candidate_report
                     route_sig = self._route_signature(env_routes)
                     repeated_signature = route_sig in recent_signature_set
                     if route_sig not in recent_signature_set:
@@ -848,24 +1215,41 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                         compact_refine_steps = int(config.ALNS_Q_CONFIG.get("compact_refine_steps", 250))
                     elif compact_refine_steps > 0:
                         compact_refine_steps -= 1
-                    if vessel_drop:
+                    if vessel_drop and (candidate_feasible or bridge_recovered):
                         no_drop_streak = 0
+                        bridge_fail_streak = 0
+                    elif bridge_failed:
+                        bridge_fail_streak += 1
+                        no_drop_streak += 1
+                        compact_refine_steps = max(
+                            compact_refine_steps,
+                            int(config.ALNS_Q_CONFIG.get("bridge_fail_refine_steps", 180)),
+                        )
                     else:
                         no_drop_streak += 1
+                        if bridge_fail_streak > 0 and (improved_best or candidate_feasible):
+                            bridge_fail_streak = max(0, bridge_fail_streak - 1)
                 else:
                     env_routes = old_routes
+                    env_report = old_report
                     repeated_signature = False
                     if compact_refine_steps > 0:
                         compact_refine_steps -= 1
                     no_drop_streak += 1
+                    if bridge_failed:
+                        bridge_fail_streak += 1
+                        compact_refine_steps = max(
+                            compact_refine_steps,
+                            int(config.ALNS_Q_CONFIG.get("bridge_fail_refine_steps", 180)),
+                        )
 
                 if candidate_feasible:
                     self._store_elite(elite_pool, candidate)
                 if accepted and candidate_feasible and candidate.cost <= 1.05 * best_feasible_cost:
                     update_neighbor_graph(self.neighbor_graph, candidate, candidate.cost)
 
-                next_stagnation = max(0, iteration + 1 - best_iter)
-                next_state = compute_state(next_stagnation, old_routes, env_routes, self.dataset)
+                next_stagnation = max(0, iteration + 1 - true_best_iter)
+                next_state = compute_state(next_stagnation, old_routes, env_routes, self.dataset, report=env_report)
                 novelty = edge_diversity(old_routes, env_routes)
                 reward = self._reward(
                     old_cost,
@@ -886,12 +1270,14 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                     bridge_quality=bridge_quality,
                     old_feasible=current_feasible_before,
                     compact_class=compact_class,
+                    bridge_recovered=bridge_recovered,
+                    search_phase_signal=search_phase_signal,
                 )
                 td_error = self.selector.update(state, action_id, reward, next_state)
                 self.selector.decay()
                 if improved_best:
                     self.selector.softmax_tau = max(self.selector.softmax_tau_min, self.selector.softmax_tau * 0.97)
-                elif stagnation >= int(config.ALNS_Q_CONFIG.get("stagnation_bins", (400, 2500))[1]):
+                elif stagnation >= int(config.ALNS_Q_CONFIG.get("stagnation_bins", (800, 4000))[1]):
                     self.selector.increase_tau(1.01)
 
                 history.append({
@@ -943,13 +1329,26 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                     "candidate_violation_score": candidate_violation_score,
                     "violation_progress": violation_progress,
                     "bridge_quality": bridge_quality,
+                    "bridge_recovered": bridge_recovered,
+                    "bridge_repair_attempts": bridge_repair_attempts,
+                    "bridge_repair_trace": "|".join(bridge_repair_trace),
                     "compact_class": compact_class,
                     "compact_refine_steps": compact_refine_steps,
                     "repeated_signature": repeated_signature,
                     "soft_repair_steps": soft_repair_steps,
                     "no_drop_streak": no_drop_streak,
+                    "bridge_fail_streak": bridge_fail_streak,
+                    "search_phase_signal": search_phase_signal,
+                    "accepted_no_best_rate": phase_rates["accepted_no_best_rate"],
+                    "candidate_drop_reject_rate": phase_rates["candidate_drop_reject_rate"],
+                    "topology_change_attempt_rate": phase_rates["topology_change_attempt_rate"],
                     "td_error": td_error,
                     "mode": sel.get("mode", "softmax"),
+                })
+                recent_outcomes.append({
+                    "accepted": bool(accepted),
+                    "improved_best": bool(improved_best),
+                    "candidate_drop": bool(vessel_drop),
                 })
 
                 state = next_state
@@ -965,20 +1364,22 @@ class ALNS_RL_OnlinePaperQ(BaseALNS):
                         current_feasible = solution_is_feasible(solution.routes, self.dataset)
                     soft_repair_steps = 0
                     soft_anchor = None
-                    state = compute_state(0, solution.routes, solution.routes, self.dataset)
+                    state = compute_state(iteration - true_best_iter, solution.routes, solution.routes, self.dataset)
                     no_drop_streak = 0
                     compact_refine_steps = 0
+                    bridge_fail_streak = 0
 
                 if iteration - best_iter >= config.ALNS_Q_CONFIG.get("restart_stagnation", 2000) and elite_pool:
                     restarted = self._restart_from_elite(elite_pool)
                     if restarted is not None:
                         solution = restarted
                         current_feasible = solution_is_feasible(solution.routes, self.dataset)
-                        state = compute_state(0, solution.routes, solution.routes, self.dataset)
+                        state = compute_state(iteration - true_best_iter, solution.routes, solution.routes, self.dataset)
                         soft_repair_steps = 0
                         soft_anchor = None
                         no_drop_streak = 0
                         compact_refine_steps = 0
+                        bridge_fail_streak = 0
                     self.selector.softmax_tau = max(self.selector.softmax_tau, 0.8)
                     temperature = max(temperature, cfg.restart_temperature_floor)
                     best_iter = iteration

@@ -5,8 +5,8 @@ LIST_NUMBER_OF_VESSELS = [3]
 LIST_NUMBER_OF_DEBRIS = [20]
 LIST_DISTRIBUTION = ["exponential"]
 
-DATA_FILE = "datasets"
-DISTANCE_MATRIX_FILE = "distance"
+DATA_FILE = os.environ.get("MAIN_DATA_FILE", "datasets")
+DISTANCE_MATRIX_FILE = os.environ.get("MAIN_DISTANCE_MATRIX_FILE", "distance")
 OUTPUT_FILE = "results/results_50.csv"
 
 DATA_FOLDER = DATA_FILE
@@ -206,7 +206,12 @@ ALNS_Q_CONFIG = {
     "restart_stagnation": 600,
     "restart_temperature_floor": 250.0,
     "restart_tau": 0.30,
-    "stagnation_bins": (400, 2500),
+    "stagnation_bins": (800, 4000),
+    "exhausted_window": 500,
+    "exhausted_accept_rate": 0.12,
+    "topology_blocked_reject_rate": 0.70,
+    "plateau_fake_exploit_penalty": 0.25,
+    "topology_bridge_reward": 0.35,
     "vessel_drop_reward": 3.2,
     "vessel_increase_penalty": 1.0,
     "vessel_drop_accept_relax": 0.06,
@@ -220,6 +225,16 @@ ALNS_Q_CONFIG = {
     "strategic_infeasible_temp_mult": 2.00,
     "bridge_progress_temp_mult": 1.25,
     "compact_repair_steps": 5,
+    # RL-only rollout used after a route-consolidating action creates a
+    # near-recoverable infeasible bridge. Classic/adaptive ALNS do not use it.
+    "bridge_recovery_enabled": True,
+    "bridge_recovery_steps": 5,
+    "bridge_recovery_tw_hours": 2.0,
+    "bridge_recovery_overload_ratio": 0.03,
+    "bridge_recovery_min_progress": 0.05,
+    "bridge_recovery_max_no_progress": 2,
+    "bridge_fail_refine_steps": 180,
+    "bridge_fail_threshold": 2,
     "route_chain_max_eject": 5,
     "route_chain_candidate_routes": 4,
     "route_rebuild_min_routes": 2,

@@ -80,6 +80,116 @@ def marine_fitness_routes(routes, ds: MarineDataset):
     return total_cost
 
 
+def marine_route_fitness(route, route_idx, ds: MarineDataset):
+    """Cost of one route, using the exact same penalties as full fitness."""
+    if not route:
+        return 0.0
+    if route_idx >= len(ds.fleets):
+        return BIG_M
+    return _simulate_route_for_vessel(route, ds.fleets[route_idx], ds)
+
+
+def marine_route_report(route, route_idx, ds: MarineDataset):
+    """Per-route metrics that can be cached safely by callers.
+
+    The fields intentionally mirror route_constraint_report while adding fuel,
+    route_cost, and feasibility flags. Cost uses marine_route_fitness, so all
+    penalties stay identical to full solution evaluation.
+    """
+    if route and route_idx >= len(ds.fleets):
+        return {
+            "vessel_index": route_idx + 1,
+            "load": sum(ds.weights[point] for point in route),
+            "capacity": 0.0,
+            "capacity_utilization_pct": math.inf,
+            "route_time": math.inf,
+            "time_window_violation": math.inf,
+            "avg_tw_slack": -math.inf,
+            "service_points": len(route),
+            "fuel": math.inf,
+            "fuel_limit": 0.0,
+            "capacity_violation": math.inf,
+            "fuel_violation": math.inf,
+            "route_cost": BIG_M,
+            "feasible": False,
+        }
+
+    fleet = ds.fleets[route_idx] if route_idx < len(ds.fleets) else None
+    capacity = fleet["capacity_tons"] if fleet is not None else 0.0
+    speed = fleet["speed_kmh"] if fleet is not None else 0.0
+    light_displacement = fleet["light_displacement_tons"] if fleet is not None else 0.0
+    fuel_limit = fleet["fuel_tank_liters"] if fleet is not None else 0.0
+    beta = config.FUEL_CONSUMPTION_RATE
+
+    load = 0.0
+    fuel = 0.0
+    time = float(getattr(config, "WORK_START_TIME", 8.0))
+    total_tw_violation = 0.0
+    penalty = 0.0
+    slack_values = []
+    prev = "depot"
+
+    for point in route:
+        dist = ds.dist_depot_to_point(point) if prev == "depot" else ds.dist_point_to_point(prev, point)
+        arrival = time + _travel_time_hours(dist, speed)
+        tw_start = ds.tw_start[point]
+        tw_end = ds.tw_end[point]
+        lateness = max(0.0, arrival - tw_end)
+        total_tw_violation += lateness
+        penalty += TW_PENALTY * lateness
+        arrival = max(arrival, tw_start)
+        slack_values.append(tw_end - arrival)
+        new_load = load + ds.weights[point]
+        if new_load > capacity:
+            penalty += CAPACITY_PENALTY * (new_load - capacity)
+        fuel += beta * dist * (light_displacement + load)
+        time = arrival + ds.service_times[point]
+        load = new_load
+        prev = point
+
+    if route:
+        dist_back = ds.dist_point_to_depot(route[-1])
+        fuel += beta * dist_back * (light_displacement + load)
+        time += _travel_time_hours(dist_back, speed)
+
+    capacity_violation = max(0.0, load - capacity) if capacity > 0 else (load if route else 0.0)
+    fuel_violation = max(0.0, fuel - fuel_limit) if fuel_limit > 0 else (fuel if route else 0.0)
+    if fuel_violation > 0:
+        penalty += FUEL_PENALTY * fuel_violation
+    avg_slack = sum(slack_values) / len(slack_values) if slack_values else 0.0
+    fuel_cost = config.FUEL_COST_PER_LITER * fuel
+    labor_cost = fleet["labor_cost_per_hour"] * time if fleet is not None else 0.0
+    fixed_cost = (
+        fleet["daily_rental_cost"] + fleet["daily_insurance_cost"]
+        if fleet is not None and route
+        else 0.0
+    )
+    route_cost = fuel_cost + labor_cost + fixed_cost + penalty if route else 0.0
+    feasible = (
+        route_idx < len(ds.fleets)
+        and total_tw_violation <= 1e-9
+        and capacity_violation <= 1e-9
+        and fuel_violation <= 1e-9
+    )
+
+    return {
+        "vessel_index": route_idx + 1,
+        "load": load,
+        "capacity": capacity,
+        "capacity_utilization_pct": (100.0 * load / capacity) if capacity > 0 else math.inf,
+        "route_time": time,
+        "time_window_violation": total_tw_violation,
+        "avg_tw_slack": avg_slack,
+        "service_points": len(route),
+        "fuel": fuel,
+        "fuel_limit": fuel_limit,
+        "capacity_violation": capacity_violation,
+        "fuel_violation": fuel_violation,
+        "route_cost": route_cost,
+        "feasible": feasible,
+    }
+
+
 def is_route_feasible(route, fleet_cfg, ds):
     speed = fleet_cfg["speed_kmh"]
     if speed <= 0:
@@ -159,44 +269,10 @@ def route_constraint_report(routes, ds: MarineDataset):
     seen_nodes = []
 
     for i, route in enumerate(routes):
-        fleet = ds.fleets[i] if i < len(ds.fleets) else None
-        capacity = fleet["capacity_tons"] if fleet is not None else 0.0
-        speed = fleet["speed_kmh"] if fleet is not None else 0.0
-
-        load = 0.0
-        time = float(getattr(config, "WORK_START_TIME", 8.0))
-        total_tw_violation = 0.0
-        slack_values = []
-        prev = "depot"
-
-        for point in route:
-            seen_nodes.append(point)
-            dist = ds.dist_depot_to_point(point) if prev == "depot" else ds.dist_point_to_point(prev, point)
-            arrival = time + _travel_time_hours(dist, speed)
-            tw_start = ds.tw_start[point]
-            tw_end = ds.tw_end[point]
-            total_tw_violation += max(0.0, arrival - tw_end)
-            arrival = max(arrival, tw_start)
-            slack_values.append(tw_end - arrival)
-            time = arrival + ds.service_times[point]
-            load += ds.weights[point]
-            prev = point
-
-        if route:
-            time += _travel_time_hours(ds.dist_point_to_depot(route[-1]), speed)
-
-        avg_slack = sum(slack_values) / len(slack_values) if slack_values else 0.0
-        total_debris += load
-        vessel_reports.append({
-            "vessel_index": i + 1,
-            "load": load,
-            "capacity": capacity,
-            "capacity_utilization_pct": (100.0 * load / capacity) if capacity > 0 else math.inf,
-            "route_time": time,
-            "time_window_violation": total_tw_violation,
-            "avg_tw_slack": avg_slack,
-            "service_points": len(route),
-        })
+        seen_nodes.extend(route)
+        report = marine_route_report(route, i, ds)
+        total_debris += report["load"]
+        vessel_reports.append(report)
 
     expected_nodes = set(ds.debris_indices)
     seen_set = set()

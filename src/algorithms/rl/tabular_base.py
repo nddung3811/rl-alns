@@ -296,8 +296,8 @@ class RLBaseALNS(BaseALNS):
         clip_high = float(config.ALNS_Q_CONFIG.get("reward_clip_high", 12.0))
         return float(np.clip(reward, clip_low, clip_high))
 
-    def _soft_infeasible_metrics(self, routes):
-        report = route_constraint_report(routes, self.dataset)
+    def _soft_infeasible_metrics(self, routes, report=None):
+        report = report if report is not None else route_constraint_report(routes, self.dataset)
         total_over = 0.0
         total_cap = 0.0
         total_tw = 0.0
@@ -345,12 +345,13 @@ class RLBaseALNS(BaseALNS):
             return "compact_medium"
         return "compact_dirty"
 
-    def _is_soft_infeasible_after_drop(self, old_routes, candidate_routes):
+    def _is_soft_infeasible_after_drop(self, old_routes, candidate_routes, over_ratio=None, tw_hours=None):
         old_used = sum(1 for r in old_routes if r)
         new_used = sum(1 for r in candidate_routes if r)
         if new_used >= old_used:
             return False
-        over_ratio, tw_hours = self._soft_infeasible_metrics(candidate_routes)
+        if over_ratio is None or tw_hours is None:
+            over_ratio, tw_hours = self._soft_infeasible_metrics(candidate_routes)
         max_over = float(config.ALNS_Q_CONFIG.get("soft_infeasible_overload_ratio", 0.02))
         max_tw = float(config.ALNS_Q_CONFIG.get("soft_infeasible_tw_hours", 0.30))
         return (over_ratio <= max_over) and (tw_hours <= max_tw)
@@ -542,8 +543,10 @@ class RLBaseALNS(BaseALNS):
             )
             evaluate_solution(candidate, self.dataset)
             candidate_feasible = solution_is_feasible(candidate.routes, self.dataset)
-            old_over_ratio, old_tw_hours = self._soft_infeasible_metrics(old_routes)
-            candidate_over_ratio, candidate_tw_hours = self._soft_infeasible_metrics(candidate.routes)
+            old_report = route_constraint_report(old_routes, self.dataset)
+            candidate_report = route_constraint_report(candidate.routes, self.dataset)
+            old_over_ratio, old_tw_hours = self._soft_infeasible_metrics(old_routes, report=old_report)
+            candidate_over_ratio, candidate_tw_hours = self._soft_infeasible_metrics(candidate.routes, report=candidate_report)
             old_violation_score = old_tw_hours + 20.0 * old_over_ratio
             candidate_violation_score = candidate_tw_hours + 20.0 * candidate_over_ratio
             violation_progress = old_violation_score - candidate_violation_score
@@ -583,7 +586,12 @@ class RLBaseALNS(BaseALNS):
             if candidate_feasible and not current_feasible:
                 accepted = True
             elif current_feasible and not candidate_feasible:
-                if self._is_soft_infeasible_after_drop(old_routes, candidate.routes):
+                if self._is_soft_infeasible_after_drop(
+                    old_routes,
+                    candidate.routes,
+                    over_ratio=candidate_over_ratio,
+                    tw_hours=candidate_tw_hours,
+                ):
                     accepted = True
                     if soft_repair_steps == 0:
                         soft_anchor = solution.copy()
@@ -607,7 +615,7 @@ class RLBaseALNS(BaseALNS):
             elif candidate_feasible and vessel_drop and candidate.cost <= old_cost * compact_accept_relax:
                 accepted = True
             elif (not current_feasible) and (not candidate_feasible) and soft_repair_steps > 0:
-                over_ratio, tw_hours = self._soft_infeasible_metrics(candidate.routes)
+                over_ratio, tw_hours = candidate_over_ratio, candidate_tw_hours
                 max_over = float(config.ALNS_Q_CONFIG.get("soft_infeasible_overload_ratio", 0.02))
                 max_tw = float(config.ALNS_Q_CONFIG.get("soft_infeasible_tw_hours", 0.30))
                 if (over_ratio <= max_over) and (tw_hours <= max_tw):
@@ -641,6 +649,7 @@ class RLBaseALNS(BaseALNS):
                 solution = candidate
                 current_feasible = candidate_feasible
                 env_routes = candidate_routes
+                env_report = candidate_report
                 if route_sig not in recent_signature_set:
                     recent_signatures.append(route_sig)
                     recent_signature_set.add(route_sig)
@@ -655,6 +664,7 @@ class RLBaseALNS(BaseALNS):
                     compact_refine_steps -= 1
             else:
                 env_routes = old_routes
+                env_report = old_report
                 if compact_refine_steps > 0:
                     compact_refine_steps -= 1
 
@@ -662,7 +672,7 @@ class RLBaseALNS(BaseALNS):
                 update_neighbor_graph(self.neighbor_graph, candidate, candidate.cost)
 
             next_stagnation = max(0, iteration + 1 - best_iter)
-            next_state = compute_trainval_state(next_stagnation, old_routes, env_routes, self.dataset)
+            next_state = compute_trainval_state(next_stagnation, old_routes, env_routes, self.dataset, report=env_report)
             reward = self._compute_reward(
                 old_cost,
                 candidate.cost,

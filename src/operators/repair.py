@@ -2,19 +2,51 @@ import math
 import random
 import config
 from .scales import get_operator_scales
-from src.utils.fitness import route_constraint_report, solution_is_feasible
+from src.utils.fitness import marine_route_fitness, route_constraint_report, solution_is_feasible
+
+
+def _refresh_solution_cost(solution, dataset, evaluate):
+    evaluate(solution, dataset)
+    return solution.cost
+
+
+def _route_cost_cache(solution, dataset):
+    return [
+        marine_route_fitness(route, route_idx, dataset)
+        for route_idx, route in enumerate(solution.routes)
+    ]
+
+
+def _insertion_cost_from_cache(solution, dataset, node, route_idx, pos, route_costs):
+    if route_idx >= len(solution.routes):
+        return math.inf
+    old_route = solution.routes[route_idx]
+    new_route = old_route[:pos] + [node] + old_route[pos:]
+    new_route_cost = marine_route_fitness(new_route, route_idx, dataset)
+    return solution.cost - route_costs[route_idx] + new_route_cost
+
+
+def _commit_insert_with_cache(solution, dataset, node, route_idx, pos, route_costs):
+    old_route_cost = route_costs[route_idx]
+    solution.routes[route_idx].insert(pos, node)
+    new_route_cost = marine_route_fitness(solution.routes[route_idx], route_idx, dataset)
+    solution.cost = solution.cost - old_route_cost + new_route_cost
+    route_costs[route_idx] = new_route_cost
 
 
 def insertion_cost(solution, dataset, evaluate, node, route_idx, pos):
-    temp = solution.copy()
-
-    if route_idx >= len(temp.routes):
+    if route_idx >= len(solution.routes):
         return math.inf
 
-    temp.routes[route_idx].insert(pos, node)
+    base_cost = solution.cost
+    if base_cost is None or not math.isfinite(base_cost):
+        base_cost = _refresh_solution_cost(solution, dataset, evaluate)
 
-    evaluate(temp, dataset)
-    return temp.cost
+    old_route = solution.routes[route_idx]
+    new_route = old_route[:pos] + [node] + old_route[pos:]
+    old_route_cost = marine_route_fitness(old_route, route_idx, dataset)
+    new_route_cost = marine_route_fitness(new_route, route_idx, dataset)
+    return base_cost - old_route_cost + new_route_cost
 
 
 def _route_risk(route, route_idx, dataset):
@@ -52,25 +84,20 @@ def _route_risk(route, route_idx, dataset):
 
 
 def smart_insertion_cost(solution, dataset, evaluate, node, route_idx, pos):
-    temp = solution.copy()
-
-    if route_idx >= len(temp.routes):
+    if route_idx >= len(solution.routes):
         return math.inf, math.inf
 
-    temp.routes[route_idx].insert(pos, node)
-
-    evaluate(temp, dataset)
-
-    candidate_route_idx = route_idx
+    raw_cost = insertion_cost(solution, dataset, evaluate, node, route_idx, pos)
+    candidate_route = solution.routes[route_idx][:pos] + [node] + solution.routes[route_idx][pos:]
 
     slack_risk, load_risk = _route_risk(
-        temp.routes[candidate_route_idx],
-        candidate_route_idx,
+        candidate_route,
+        route_idx,
         dataset
     )
 
-    score = temp.cost + 300.0 * slack_risk + 150.0 * load_risk
-    return score, temp.cost
+    score = raw_cost + 300.0 * slack_risk + 150.0 * load_risk
+    return score, raw_cost
 
 
 def best_insertion_position(solution, dataset, evaluate, node):
@@ -98,6 +125,7 @@ def best_insertion_position(solution, dataset, evaluate, node):
 
 
 def greedy_insert(solution, dataset, evaluate, removed, **kwargs):
+    _refresh_solution_cost(solution, dataset, evaluate)
     for node in removed:
         route_idx, pos, _ = best_insertion_position(
             solution,
@@ -106,12 +134,16 @@ def greedy_insert(solution, dataset, evaluate, removed, **kwargs):
             node
         )
 
+        if route_idx is None:
+            continue
         solution.routes[route_idx].insert(pos, node)
+        _refresh_solution_cost(solution, dataset, evaluate)
 
     return solution
 
 
 def regret_insert(solution, dataset, evaluate, removed, **kwargs):
+    _refresh_solution_cost(solution, dataset, evaluate)
     removed = removed[:]
     forbid_empty_route_insert = bool(kwargs.get("forbid_empty_route_insert", False))
 
@@ -169,7 +201,11 @@ def regret_insert(solution, dataset, evaluate, removed, **kwargs):
                 best_node = node
                 best_route, best_pos = locations[idx]
 
+        if best_node is None or best_route is None:
+            break
+
         solution.routes[best_route].insert(best_pos, best_node)
+        _refresh_solution_cost(solution, dataset, evaluate)
 
         removed.remove(best_node)
 
@@ -177,6 +213,7 @@ def regret_insert(solution, dataset, evaluate, removed, **kwargs):
 
 
 def noise_insert(solution, dataset, evaluate, removed, noise_level=0.05, **kwargs):
+    _refresh_solution_cost(solution, dataset, evaluate)
     for node in removed:
         best_score = math.inf
         best_route = None
@@ -201,12 +238,16 @@ def noise_insert(solution, dataset, evaluate, removed, noise_level=0.05, **kwarg
                     best_route = route_idx
                     best_pos = pos
 
+        if best_route is None:
+            continue
         solution.routes[best_route].insert(best_pos, node)
+        _refresh_solution_cost(solution, dataset, evaluate)
 
     return solution
 
 
 def regret3_insert(solution, dataset, evaluate, removed, **kwargs):
+    _refresh_solution_cost(solution, dataset, evaluate)
     removed = removed[:]
 
     while removed:
@@ -243,7 +284,11 @@ def regret3_insert(solution, dataset, evaluate, removed, **kwargs):
                 best_node = node
                 best_route, best_pos = locations[idx]
 
+        if best_node is None or best_route is None:
+            break
+
         solution.routes[best_route].insert(best_pos, best_node)
+        _refresh_solution_cost(solution, dataset, evaluate)
 
         removed.remove(best_node)
 
@@ -251,6 +296,7 @@ def regret3_insert(solution, dataset, evaluate, removed, **kwargs):
 
 
 def smart_regret_insert(solution, dataset, evaluate, removed, **kwargs):
+    _refresh_solution_cost(solution, dataset, evaluate)
     removed = list(removed)
 
     while removed:
@@ -288,7 +334,11 @@ def smart_regret_insert(solution, dataset, evaluate, removed, **kwargs):
                 chosen_node = node
                 _, _, chosen_route, chosen_pos = scored_moves[0]
 
+        if chosen_node is None or chosen_route is None:
+            break
+
         solution.routes[chosen_route].insert(chosen_pos, chosen_node)
+        _refresh_solution_cost(solution, dataset, evaluate)
 
         removed.remove(chosen_node)
 
@@ -299,6 +349,7 @@ def pair_insert(solution, dataset, evaluate, removed, **kwargs):
     if not removed:
         return solution
 
+    _refresh_solution_cost(solution, dataset, evaluate)
     removed = list(removed)
 
     while removed:
@@ -311,7 +362,9 @@ def pair_insert(solution, dataset, evaluate, removed, **kwargs):
                 node
             )
 
-            solution.routes[route_idx].insert(pos, node)
+            if route_idx is not None:
+                solution.routes[route_idx].insert(pos, node)
+                _refresh_solution_cost(solution, dataset, evaluate)
 
             continue
 
@@ -327,13 +380,14 @@ def pair_insert(solution, dataset, evaluate, removed, **kwargs):
 
                 for route_idx, route in enumerate(solution.routes):
                     for pos in range(len(route) + 1):
-                        temp = solution.copy()
-                        temp.routes[route_idx].insert(pos, n1)
-                        temp.routes[route_idx].insert(pos + 1, n2)
-                        evaluate(temp, dataset)
+                        route = solution.routes[route_idx]
+                        candidate_route = route[:pos] + [n1, n2] + route[pos:]
+                        old_route_cost = marine_route_fitness(route, route_idx, dataset)
+                        new_route_cost = marine_route_fitness(candidate_route, route_idx, dataset)
+                        temp_cost = solution.cost - old_route_cost + new_route_cost
 
-                        if temp.cost < best_cost:
-                            best_cost = temp.cost
+                        if temp_cost < best_cost:
+                            best_cost = temp_cost
                             best_pair = (n1, n2)
                             best_route = route_idx
                             best_pos = pos
@@ -347,7 +401,9 @@ def pair_insert(solution, dataset, evaluate, removed, **kwargs):
                 node
             )
 
-            solution.routes[route_idx].insert(pos, node)
+            if route_idx is not None:
+                solution.routes[route_idx].insert(pos, node)
+                _refresh_solution_cost(solution, dataset, evaluate)
 
             continue
 
@@ -355,6 +411,7 @@ def pair_insert(solution, dataset, evaluate, removed, **kwargs):
 
         solution.routes[best_route].insert(best_pos, n1)
         solution.routes[best_route].insert(best_pos + 1, n2)
+        _refresh_solution_cost(solution, dataset, evaluate)
 
         removed.remove(n1)
         removed.remove(n2)
@@ -374,6 +431,8 @@ def temporal_corridor_regret(
     Repair with temporal corridor awareness.
     Score = insertion_cost + alpha * temporal_mismatch - beta * corridor_density
     """
+    _refresh_solution_cost(partial_solution, dataset, evaluate_solution)
+    route_costs = _route_cost_cache(partial_solution, dataset)
     removed = list(removed_nodes)
     forbid_empty_route_insert = bool(kwargs.get("forbid_empty_route_insert", False))
     
@@ -404,12 +463,15 @@ def temporal_corridor_regret(
                 corridor_density = len(route)
                 
                 for pos in range(len(route) + 1):
-                    # Base insertion cost
-                    temp = partial_solution.copy()
-                    temp.routes[ri].insert(pos, node)
-                    evaluate_solution(temp, dataset)
-                    
-                    base_cost = temp.cost - partial_solution.cost
+                    candidate_cost = _insertion_cost_from_cache(
+                        partial_solution,
+                        dataset,
+                        node,
+                        ri,
+                        pos,
+                        route_costs,
+                    )
+                    base_cost = candidate_cost - partial_solution.cost
                     
                     # Score calculation
                     score = base_cost + alpha * temporal_mismatch - beta * corridor_density
@@ -426,10 +488,15 @@ def temporal_corridor_regret(
                     temporal_mismatch = abs(node_center - route_center)
                     corridor_density = len(route)
                     for pos in range(len(route) + 1):
-                        temp = partial_solution.copy()
-                        temp.routes[ri].insert(pos, node)
-                        evaluate_solution(temp, dataset)
-                        base_cost = temp.cost - partial_solution.cost
+                        candidate_cost = _insertion_cost_from_cache(
+                            partial_solution,
+                            dataset,
+                            node,
+                            ri,
+                            pos,
+                            route_costs,
+                        )
+                        base_cost = candidate_cost - partial_solution.cost
                         score = base_cost + alpha * temporal_mismatch - beta * corridor_density
                         scores.append(score)
                         locs.append((ri, pos))
@@ -448,9 +515,15 @@ def temporal_corridor_regret(
                 best_route_idx, best_pos = locs[sorted_indices[0]]
                 
         if best_node is not None:
-            partial_solution.routes[best_route_idx].insert(best_pos, best_node)
+            _commit_insert_with_cache(
+                partial_solution,
+                dataset,
+                best_node,
+                best_route_idx,
+                best_pos,
+                route_costs,
+            )
             removed.remove(best_node)
-            evaluate_solution(partial_solution, dataset)
         else:
             break
             
@@ -481,6 +554,8 @@ def structural_regret3_insert(
     """
 
     removed = list(removed)
+    _refresh_solution_cost(solution, dataset, evaluate)
+    route_costs = _route_cost_cache(solution, dataset)
     forbid_empty_route_insert = bool(kwargs.get("forbid_empty_route_insert", False))
 
     if original_routes is None:
@@ -542,32 +617,29 @@ def structural_regret3_insert(
                 )
 
                 for pos in range(len(route) + 1):
-
-                    temp = solution.copy()
-
-                    temp.routes[route_idx].insert(
-                        pos,
-                        node
+                    candidate_route = route[:pos] + [node] + route[pos:]
+                    candidate_cost = (
+                        solution.cost
+                        - route_costs[route_idx]
+                        + marine_route_fitness(candidate_route, route_idx, dataset)
                     )
-
-                    evaluate(temp, dataset)
 
                     # -----------------------------------
                     # Reject infeasible
                     # -----------------------------------
-                    if not math.isfinite(temp.cost):
+                    if not math.isfinite(candidate_cost):
                         continue
 
                     # -----------------------------------
                     # Base score
                     # -----------------------------------
-                    score = temp.cost
+                    score = candidate_cost
 
                     # -----------------------------------
                     # Feasibility risk
                     # -----------------------------------
                     slack_risk, load_risk = _route_risk(
-                        temp.routes[route_idx],
+                        candidate_route,
                         route_idx,
                         dataset
                     )
@@ -635,7 +707,7 @@ def structural_regret3_insert(
                     candidate_moves.append(
                         (
                             score,
-                            temp.cost,
+                            candidate_cost,
                             route_idx,
                             pos
                         )
@@ -655,13 +727,16 @@ def structural_regret3_insert(
                         route_center = node_tw_center
                     temporal_penalty = abs(node_tw_center - route_center)
                     for pos in range(len(route) + 1):
-                        temp = solution.copy()
-                        temp.routes[route_idx].insert(pos, node)
-                        evaluate(temp, dataset)
-                        if not math.isfinite(temp.cost):
+                        candidate_route = route[:pos] + [node] + route[pos:]
+                        candidate_cost = (
+                            solution.cost
+                            - route_costs[route_idx]
+                            + marine_route_fitness(candidate_route, route_idx, dataset)
+                        )
+                        if not math.isfinite(candidate_cost):
                             continue
-                        score = temp.cost + temporal_penalty * temporal_penalty_weight
-                        candidate_moves.append((score, temp.cost, route_idx, pos))
+                        score = candidate_cost + temporal_penalty * temporal_penalty_weight
+                        candidate_moves.append((score, candidate_cost, route_idx, pos))
 
             if not candidate_moves:
                 continue
@@ -734,11 +809,14 @@ def structural_regret3_insert(
         # -----------------------------------
         # Commit insertion
         # -----------------------------------
-        solution.routes[chosen_route].insert(
+        _commit_insert_with_cache(
+            solution,
+            dataset,
+            chosen_node,
+            chosen_route,
             chosen_pos,
-            chosen_node
+            route_costs,
         )
-        evaluate(solution, dataset)
 
         removed.remove(chosen_node)
 
@@ -770,6 +848,8 @@ def _estimate_route_fuel(route, route_idx, dataset):
 
 
 def fuel_regret_insert(solution, dataset, evaluate, removed, old_cost=None, **kwargs):
+    _refresh_solution_cost(solution, dataset, evaluate)
+    route_costs = _route_cost_cache(solution, dataset)
     scales = get_operator_scales(dataset, old_cost=old_cost if old_cost is not None else solution.cost)
     removed = list(removed)
     forbid_empty_route_insert = bool(kwargs.get("forbid_empty_route_insert", False))
@@ -787,10 +867,7 @@ def fuel_regret_insert(solution, dataset, evaluate, removed, old_cost=None, **kw
                     continue
                 base_fuel = _estimate_route_fuel(route, route_idx, dataset)
                 for pos in range(len(route) + 1):
-                    temp = solution.copy()
-                    temp.routes[route_idx].insert(pos, node)
-                    evaluate(temp, dataset)
-                    new_route = temp.routes[route_idx]
+                    new_route = route[:pos] + [node] + route[pos:]
                     new_fuel = _estimate_route_fuel(new_route, route_idx, dataset)
                     delta_fuel_liters = new_fuel - base_fuel
                     delta_fuel_cost = scales["fuel_cost_per_liter"] * delta_fuel_liters
@@ -805,10 +882,7 @@ def fuel_regret_insert(solution, dataset, evaluate, removed, old_cost=None, **kw
                 for route_idx, route in enumerate(solution.routes):
                     base_fuel = _estimate_route_fuel(route, route_idx, dataset)
                     for pos in range(len(route) + 1):
-                        temp = solution.copy()
-                        temp.routes[route_idx].insert(pos, node)
-                        evaluate(temp, dataset)
-                        new_route = temp.routes[route_idx]
+                        new_route = route[:pos] + [node] + route[pos:]
                         new_fuel = _estimate_route_fuel(new_route, route_idx, dataset)
                         delta_fuel_liters = new_fuel - base_fuel
                         delta_fuel_cost = scales["fuel_cost_per_liter"] * delta_fuel_liters
@@ -832,9 +906,8 @@ def fuel_regret_insert(solution, dataset, evaluate, removed, old_cost=None, **kw
                 _, best_route, best_pos = scored[0]
         if best_node is None:
             break
-        solution.routes[best_route].insert(best_pos, best_node)
+        _commit_insert_with_cache(solution, dataset, best_node, best_route, best_pos, route_costs)
         removed.remove(best_node)
-        evaluate(solution, dataset)
     return solution
 
 
@@ -902,6 +975,7 @@ def _polish_route_order(solution, dataset, evaluate, route_idx, max_passes=1):
     for _ in range(max_passes):
         improved = False
         current_cost = solution.cost
+        current_route_cost = marine_route_fitness(route, route_idx, dataset)
         for old_pos in range(len(route)):
             node = route[old_pos]
             base_route = route[:old_pos] + route[old_pos + 1:]
@@ -910,19 +984,22 @@ def _polish_route_order(solution, dataset, evaluate, route_idx, max_passes=1):
             for new_pos in range(len(base_route) + 1):
                 if new_pos == old_pos:
                     continue
-                trial = solution.copy()
                 trial_route = base_route[:]
                 trial_route.insert(new_pos, node)
-                trial.routes[route_idx] = trial_route
-                evaluate(trial, dataset)
-                if trial.cost < best_cost - 1e-9:
-                    best_cost = trial.cost
+                trial_cost = (
+                    current_cost
+                    - current_route_cost
+                    + marine_route_fitness(trial_route, route_idx, dataset)
+                )
+                if trial_cost < best_cost - 1e-9:
+                    best_cost = trial_cost
                     best_route = trial_route
             if best_route is not None:
                 solution.routes[route_idx] = best_route
-                evaluate(solution, dataset)
+                solution.cost = best_cost
                 route = solution.routes[route_idx]
                 current_cost = solution.cost
+                current_route_cost = marine_route_fitness(route, route_idx, dataset)
                 improved = True
                 break
         if not improved:
