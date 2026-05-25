@@ -24,7 +24,8 @@ def _simulate_route_for_vessel(route, fleet_cfg, ds):
     fuel_limit = fleet_cfg["fuel_tank_liters"]
     beta = config.FUEL_CONSUMPTION_RATE
 
-    time = float(getattr(config, "WORK_START_TIME", 8.0))
+    start_time = float(getattr(config, "WORK_START_TIME", 8.0))
+    time = start_time
     load = 0.0
     fuel = 0.0
     penalty = 0.0
@@ -59,7 +60,8 @@ def _simulate_route_for_vessel(route, fleet_cfg, ds):
         penalty += FUEL_PENALTY * (fuel - fuel_limit)
 
     fuel_cost = config.FUEL_COST_PER_LITER * fuel
-    labor_cost = fleet_cfg["labor_cost_per_hour"] * time
+    route_duration = max(0.0, time - start_time) if route else 0.0
+    labor_cost = fleet_cfg["labor_cost_per_hour"] * route_duration
     fixed_cost = fleet_cfg["daily_rental_cost"] + fleet_cfg["daily_insurance_cost"]
     return fuel_cost + labor_cost + fixed_cost + penalty
 
@@ -103,6 +105,7 @@ def marine_route_report(route, route_idx, ds: MarineDataset):
             "capacity": 0.0,
             "capacity_utilization_pct": math.inf,
             "route_time": math.inf,
+            "route_duration": math.inf,
             "time_window_violation": math.inf,
             "avg_tw_slack": -math.inf,
             "service_points": len(route),
@@ -123,7 +126,8 @@ def marine_route_report(route, route_idx, ds: MarineDataset):
 
     load = 0.0
     fuel = 0.0
-    time = float(getattr(config, "WORK_START_TIME", 8.0))
+    start_time = float(getattr(config, "WORK_START_TIME", 8.0))
+    time = start_time
     total_tw_violation = 0.0
     penalty = 0.0
     slack_values = []
@@ -158,7 +162,8 @@ def marine_route_report(route, route_idx, ds: MarineDataset):
         penalty += FUEL_PENALTY * fuel_violation
     avg_slack = sum(slack_values) / len(slack_values) if slack_values else 0.0
     fuel_cost = config.FUEL_COST_PER_LITER * fuel
-    labor_cost = fleet["labor_cost_per_hour"] * time if fleet is not None else 0.0
+    route_duration = max(0.0, time - start_time) if route else 0.0
+    labor_cost = fleet["labor_cost_per_hour"] * route_duration if fleet is not None else 0.0
     fixed_cost = (
         fleet["daily_rental_cost"] + fleet["daily_insurance_cost"]
         if fleet is not None and route
@@ -178,6 +183,7 @@ def marine_route_report(route, route_idx, ds: MarineDataset):
         "capacity": capacity,
         "capacity_utilization_pct": (100.0 * load / capacity) if capacity > 0 else math.inf,
         "route_time": time,
+        "route_duration": route_duration,
         "time_window_violation": total_tw_violation,
         "avg_tw_slack": avg_slack,
         "service_points": len(route),
