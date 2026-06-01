@@ -14,11 +14,38 @@ venv/
 
 # Data and generated files
 results/
-tests/
 *.npz
 *.png
 *.jpg
 *.npy
+*.zip
+
+# Keep the reproducible benchmark matrices available after cloning.
+!benchmark_marine_debris/distance/
+!benchmark_marine_debris/distance/*.npy
+
+# Superseded local datasets. Only benchmark_marine_debris is published.
+/data/
+/datasets/
+/distance/
+/data_v3/
+
+# Thesis sources are maintained separately from the code repository.
+ĐỒ_ÁN/
+scripts/build_thesis_snapshot.py
+
+# LaTeX build artifacts
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.run.xml
+*.synctex.gz
+*.toc
 
 # IDE / OS files
 .vscode/

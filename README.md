@@ -1,18 +1,19 @@
 ﻿# 20252_DCP_RL
 
-Repository cho bai toan lap tuyen thu gom marine debris bang ALNS va cac bien the RL.
+Repository cho bai toan lap tuyen thu gom marine debris bang ALNS, tap trung vao
+co che lua chon cap toan tu pha huy--tai tao.
 
 ## 1. Cau truc chinh
 
 - `main.py`: entrypoint chay thi nghiem.
 - `config.py`: cau hinh du lieu, fleet, tham so thuat toan.
-- `src/algorithms/`: thuat toan ALNS (classic, adaptive, RL).
-- `src/algorithms/rl/`: loi RL (tabular base, online, research).
+- `src/algorithms/`: khung ALNS va ba chinh sach lua chon toan tu.
+- `src/algorithms/rl/`: bien the ALNS-Q hoc Q-learning theo trang thai dung trong bao cao.
 - `src/operators/`: destroy, repair, scales.
-- `src/services/training.py`: trainer RL thong nhat.
-- `src/utils/`: data loader, plotting, result writer.
-- `datasets/`: du lieu theo split `train/`, `val/`, `test/`.
-- `distance/`: distance matrix `.npy` tuong ung tung dataset.
+- `src/utils/`: data loader, fitness, initialization, result writer.
+- `benchmark_marine_debris/datasets/`: benchmark synthetic dang dung cho thuc nghiem bao cao.
+- `benchmark_marine_debris/distance/`: distance matrix `.npy` cua benchmark synthetic.
+- `experiments/paper/`: entrypoint PowerShell cho tung thuc nghiem.
 - `results/`: output khi chay.
 
 ## 2. Yeu cau moi truong
@@ -25,22 +26,23 @@ Vi du (PowerShell):
 ```powershell
 python -m venv .venv
 .\\.venv\\Scripts\\Activate.ps1
-pip install numpy pandas matplotlib
+pip install -r requirements.txt
 ```
-
-Neu dung them PyTorch hoac thu vien khac, cai theo moi truong cua ban.
 
 ## 3. Du lieu va split hien tai
 
-Nguon doc du lieu dang dung `datasets/`.
+Protocol bao cao dung `benchmark_marine_debris/datasets/` va `benchmark_marine_debris/distance/`. Cac script
+trong `experiments/paper/` tu dat hai duong dan nay, vi vay khong can sua
+`config.py` truoc moi lan chay.
 
-Split mac dinh cho `50_clustered`:
+Split mac dinh cho `50_clustered_outliers`:
 
-- Train: `04-10`
+- Calibration: `04-10` trong thu muc `train/`
 - Val: `03`
 - Test: `01-02`
 
-Luu y: moi file CSV can co distance matrix tuong ung trong `distance/` theo format `distance_matrix_<dataset_key>.npy`.
+Luu y: moi file CSV can co distance matrix tuong ung trong `benchmark_marine_debris/distance/`
+theo format `distance_matrix_<dataset_key>.npy`.
 
 ## 4. Cach chay
 
@@ -50,43 +52,34 @@ Luu y: moi file CSV can co distance matrix tuong ung trong `distance/` theo form
 python main.py
 ```
 
-Mac dinh dang chay:
+Mac dinh chay tuan tu `ALNS`, `ALNS-Ada`, va `ALNS-Q`.
 
-- `MAIN_RUN_MODE=sequential`
-- `MAIN_RL_PHASE=training`
-
-### 4.2 Chay phase online (val + test mac dinh)
+### 4.2 Smoke test nhanh
 
 ```powershell
-$env:MAIN_RL_PHASE='online'
-python main.py
-```
-
-### 4.3 Smoke test nhanh
-
-```powershell
-$env:MAIN_DATASETS='train/50_clustered/marine_debris_50_clustered_outliers_04.csv'
+$env:MAIN_DATASETS='train/50_clustered_outliers/marine_debris_50_clustered_outliers_04.csv'
 $env:MAIN_ALGORITHMS='ALNS'
-$env:MAIN_RUNS='1'
-$env:MAIN_RUN_MODE='sequential'
-$env:MAIN_RL_PHASE='training'
-$env:MAIN_RL_TRAIN_SEEDS='1'
-$env:MAIN_RL_EPISODES='1'
-$env:MAIN_RL_TRAIN_ITERATIONS='10'
+$env:MAIN_NUM_RUNS='1'
+$env:MAIN_ALNS_ITERATIONS='1'
 python main.py
 ```
 
 ## 5. Bien moi truong quan trong
 
-- `MAIN_RUN_MODE`: `sequential` hoac `parallel_by_seed`
-- `MAIN_RL_PHASE`: `training` hoac `online`
-- `MAIN_DATASETS`: danh sach dataset cach nhau boi dau phay
-- `MAIN_TRAIN_DATASETS`: override rieng tap train
-- `MAIN_ONLINE_DATASETS`: override rieng tap online
+- `MAIN_DATASETS`: danh sach bo du lieu can chay
 - `MAIN_ALGORITHMS`: loc thuat toan theo `name` trong `ALGORITHM_SPECS`
-- `MAIN_RUNS`: so run moi thuat toan
-- `MAIN_RL_TRAIN_SEEDS`, `MAIN_RL_EPISODES`, `MAIN_RL_TRAIN_ITERATIONS`
-- `MAIN_RL_EVAL_SEEDS`, `MAIN_RL_EVAL_ITERATIONS`, `MAIN_RL_EVAL_TAU`
+- `MAIN_NUM_RUNS`: so run moi thuat toan
+- `MAIN_ITERATIONS`, `MAIN_ALNS_ITERATIONS`, `MAIN_ALNS_ADA_ITERATIONS`, `MAIN_ALNS_Q_ITERATIONS`
+- `MAIN_ALNS_Q_ALPHA`, `MAIN_ALNS_Q_GAMMA`, `MAIN_ALNS_Q_TAU`
+- `MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS`: ngan sach thoi gian theo moi diem rac;
+  protocol Exp3 dat gia tri `10`.
+
+Benchmark bao cao va ma tran khoang cach da duoc kem trong repo. Khi can tao
+lai bo du lieu theo seed co dinh:
+
+```powershell
+python scripts\generate_benchmark.py
+```
 
 ## 6. Ket qua dau ra
 
@@ -94,10 +87,39 @@ Moi lan chay tao thu muc moi trong `results/comparative_runs/`:
 
 - `all_runs.csv`
 - `comparison_summary.csv`
-- file/plot theo dataset va thuat toan
+- `cost_history.csv` theo tung dataset, thuat toan va run
 
-## 7. Ghi chu van hanh
+## 7. Protocol bao cao
 
-- Neu loi thieu distance matrix, kiem tra ten file CSV va file `.npy` tuong ung trong `distance/`.
+Bao cao danh gia ba chinh sach lua chon toan tu trong cung mot khung ALNS:
+
+- `ALNS`: chon ngau nhien deu.
+- `ALNS-Ada`: roulette thich nghi theo diem lich su.
+- `ALNS-Q`: lua chon co ho tro Q-learning theo trang thai.
+
+Buoc xac nhan tham so dung bo calibration doc lap:
+
+```powershell
+.\experiments\paper\run_exp1_confirm.ps1
+```
+
+Thuc nghiem chat luong va hoi tu chay tuan tu tren mot terminal. Toan bo bo du
+lieu duoc xu ly lan luot cho `ALNS`, `ALNS-Ada`, sau do `ALNS-Q`.
+
+```powershell
+.\experiments\paper\run_exp3_time_budget_all.ps1
+python scripts\summarize_exp3_time_budget.py
+```
+
+Chi phi tuyet doi chi duoc tong hop trong cung mot bo du lieu con. Khi tong hop
+nhieu bo, su dung do lech tuong doi va thu hang theo tung instance.
+
+## 8. Ghi chu van hanh
+
+- Neu loi thieu distance matrix, kiem tra ten file CSV va file `.npy` tuong ung trong `benchmark_marine_debris/distance/`.
 - Voi so iteration rat nho, ket qua co the infeasible, day la hanh vi binh thuong cua smoke test.
-- De ket qua on dinh hon, tang `MAIN_RL_TRAIN_ITERATIONS`, `MAIN_RL_TRAIN_SEEDS`, `MAIN_RL_EPISODES`.
+- De ket qua on dinh hon, tang ngan sach thoi gian hoac so vong lap.
+- Protocol chay day du va lenh Exp4 nam trong `experiments/paper/README.md`.
+
+
+

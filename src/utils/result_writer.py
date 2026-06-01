@@ -1,6 +1,5 @@
 import csv
 import os
-from datetime import datetime
 from typing import Dict, List, Optional
 
 import config
@@ -10,6 +9,7 @@ RESULT_FIELDNAMES = [
     "dataset",
     "algorithm",
     "run_id",
+    "run_seed",
     "aggregate_tag",
     "n_debris",
     "fleet_count",
@@ -17,6 +17,9 @@ RESULT_FIELDNAMES = [
     "initial_cost",
     "final_cost",
     "execution_time",
+    "time_limit_seconds",
+    "completed_iterations",
+    "stopping_reason",
     "final_routes",
     "used_vessels",
     "avg_capacity_util_pct",
@@ -24,6 +27,8 @@ RESULT_FIELDNAMES = [
     "avg_route_time_h",
     "max_route_time_h",
     "total_tw_violation_h",
+    "total_capacity_violation",
+    "total_fuel_violation",
 ]
 
 COMPARISON_SUMMARY_FIELDNAMES = [
@@ -38,24 +43,9 @@ COMPARISON_SUMMARY_FIELDNAMES = [
     "mean_execution_time",
     "mean_avg_capacity_util_pct",
     "mean_total_tw_violation_h",
+    "mean_total_capacity_violation",
+    "mean_total_fuel_violation",
 ]
-
-
-def _serialize_solution(sol):
-    if sol is None:
-        return ""
-
-    if hasattr(sol, "routes"):
-        txt_routes = []
-
-        for route in sol.routes:
-            txt_routes.append(
-                "-".join(str(x) for x in route)
-            )
-
-        return " | ".join(txt_routes)
-
-    return "-".join(str(x) for x in sol)
 
 
 def _serialize_routes(final_routes: Optional[List[List[int]]]) -> str:
@@ -75,22 +65,6 @@ def _serialize_routes(final_routes: Optional[List[List[int]]]) -> str:
     return ";".join(parts)
 
 
-def _build_fallback_output_path(output_file: str) -> str:
-    directory = os.path.dirname(output_file)
-    stem, ext = os.path.splitext(os.path.basename(output_file))
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    fallback_name = f"{stem}_run_{timestamp}{ext or '.csv'}"
-    return os.path.join(directory, fallback_name) if directory else fallback_name
-
-
-def _build_timestamped_output_path(output_file: str) -> str:
-    directory = os.path.dirname(output_file)
-    stem, ext = os.path.splitext(os.path.basename(output_file))
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    timestamped_name = f"{stem}_{timestamp}{ext or '.csv'}"
-    return os.path.join(directory, timestamped_name) if directory else timestamped_name
-
-
 def write_result_to_csv(
     dataset_name: str,
     algorithm_name: str,
@@ -103,7 +77,11 @@ def write_result_to_csv(
     summary: Optional[Dict[str, object]] = None,
     output_file: str = None,
     run_id: Optional[int] = None,
+    run_seed: Optional[int] = None,
     aggregate_tag: str = "run",
+    time_limit_seconds: Optional[float] = None,
+    completed_iterations: Optional[int] = None,
+    stopping_reason: str = "",
 ):
     """Append one compact result row to CSV."""
     if output_file is None:
@@ -136,6 +114,7 @@ def write_result_to_csv(
             "dataset": dataset_name,
             "algorithm": algorithm_name,
             "run_id": "" if run_id is None else run_id,
+            "run_seed": "" if run_seed is None else run_seed,
             "aggregate_tag": aggregate_tag,
             "n_debris": "" if summary is None else summary.get("n_debris", ""),
             "fleet_count": "" if summary is None else summary.get("fleet_count", ""),
@@ -143,6 +122,9 @@ def write_result_to_csv(
             "initial_cost": f"{initial_cost:.2f}",
             "final_cost": f"{final_cost:.2f}",
             "execution_time": f"{execution_time:.4f}",
+            "time_limit_seconds": "" if time_limit_seconds is None else f"{time_limit_seconds:.4f}",
+            "completed_iterations": "" if completed_iterations is None else completed_iterations,
+            "stopping_reason": stopping_reason,
             "final_routes": _serialize_routes(final_routes),
             "used_vessels": "" if summary is None else summary.get("used_vessels", ""),
             "avg_capacity_util_pct": "" if summary is None else f"{summary.get('avg_capacity_util_pct', 0.0):.2f}",
@@ -150,36 +132,9 @@ def write_result_to_csv(
             "avg_route_time_h": "" if summary is None else f"{summary.get('avg_route_time_h', 0.0):.2f}",
             "max_route_time_h": "" if summary is None else f"{summary.get('max_route_time_h', 0.0):.2f}",
             "total_tw_violation_h": "" if summary is None else f"{summary.get('total_tw_violation_h', 0.0):.2f}",
+            "total_capacity_violation": "" if summary is None else f"{summary.get('total_capacity_violation', 0.0):.6f}",
+            "total_fuel_violation": "" if summary is None else f"{summary.get('total_fuel_violation', 0.0):.6f}",
         })
-
-
-def initialize_result_csv(output_file: str = None):
-    """Create a fresh timestamped result CSV without overwriting past runs."""
-    if output_file is None:
-        output_file = config.OUTPUT_FILE + ".csv"
-
-    os.makedirs(
-        os.path.dirname(output_file) if os.path.dirname(output_file) else ".",
-        exist_ok=True
-    )
-
-    actual_output_file = _build_timestamped_output_path(output_file)
-
-    try:
-        with open(actual_output_file, "w", newline="", encoding="utf-8") as csvfile:
-            writer = csv.DictWriter(csvfile, fieldnames=RESULT_FIELDNAMES)
-            writer.writeheader()
-    except PermissionError:
-        actual_output_file = _build_fallback_output_path(output_file)
-        with open(actual_output_file, "w", newline="", encoding="utf-8") as csvfile:
-            writer = csv.DictWriter(csvfile, fieldnames=RESULT_FIELDNAMES)
-            writer.writeheader()
-        print(
-            f"Result file is locked: {output_file}. "
-            f"Using fallback output file: {actual_output_file}"
-        )
-
-    return actual_output_file
 
 
 def write_comparison_summary_csv(summary_path: str, summary_rows: List[Dict[str, object]]) -> None:

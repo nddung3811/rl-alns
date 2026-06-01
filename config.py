@@ -5,15 +5,15 @@ LIST_NUMBER_OF_VESSELS = [3]
 LIST_NUMBER_OF_DEBRIS = [20]
 LIST_DISTRIBUTION = ["exponential"]
 
-DATA_FILE = os.environ.get("MAIN_DATA_FILE", "datasets")
-DISTANCE_MATRIX_FILE = os.environ.get("MAIN_DISTANCE_MATRIX_FILE", "distance")
+DATA_FILE = os.environ.get("MAIN_DATA_FILE", "benchmark_marine_debris/datasets")
+DISTANCE_MATRIX_FILE = os.environ.get("MAIN_DISTANCE_MATRIX_FILE", "benchmark_marine_debris/distance")
 OUTPUT_FILE = "results/results_50.csv"
 
 DATA_FOLDER = DATA_FILE
 PREPROCESS_FOLDER = DISTANCE_MATRIX_FILE
 OUTPUT_FORMAT = "npy"
 
-# Earth radius in kilometers (standard value used in maritime routing)
+# Earth radius in kilometers used consistently by this implementation.
 EARTH_RADIUS_KM = 6373.0
 
 # Study area center (example: North Sea)
@@ -38,12 +38,13 @@ WORK_END_TIME = 24.0
 
 
 # =============================================================================
-# Cost parameters (exactly as defined in the paper)
+# Calibrated synthetic cost parameters for this implementation.
+# They are not a verbatim reproduction of the parameters in the reference study.
 # =============================================================================
 FUEL_COST_PER_LITER = 1.0
 
-# Critical parameter: fuel consumption rate in liters per ton per kilometer
-# Typical values for medium-sized collection vessels: 0.0004 ΓÇô 0.0012 L/(ton┬╖km)
+# Fuel consumption rate in liters per ton per kilometer.
+# This synthetic setting is reported explicitly in the thesis.
 FUEL_CONSUMPTION_RATE = 0.00075
 
 # =============================================================================
@@ -101,6 +102,10 @@ FLEET_TEMPLATES = [
 
 
 def compute_num_vessels(num_debris: int):
+    override = os.environ.get("MAIN_FLEET_COUNT_OVERRIDE", "").strip()
+    if override:
+        return max(1, int(override))
+
     if num_debris <= 30:
         return 5
 
@@ -121,6 +126,10 @@ def compute_num_vessels(num_debris: int):
 def select_fleet_by_debris(num_debris):
 
     K = compute_num_vessels(num_debris)
+    capacity_scale = float(os.environ.get("MAIN_FLEET_CAPACITY_SCALE", "1.0"))
+    fixed_cost_scale = float(os.environ.get("MAIN_FLEET_FIXED_COST_SCALE", "1.0"))
+    labor_cost_scale = float(os.environ.get("MAIN_FLEET_LABOR_COST_SCALE", "1.0"))
+    fuel_tank_scale = float(os.environ.get("MAIN_FLEET_FUEL_TANK_SCALE", "1.0"))
 
     fleets = []
 
@@ -129,6 +138,11 @@ def select_fleet_by_debris(num_debris):
         f = BASE_FLEET.copy()
         f.update(template)
         f["id"] = i + 1
+        f["capacity_tons"] *= capacity_scale
+        f["fuel_tank_liters"] *= fuel_tank_scale
+        f["daily_rental_cost"] *= fixed_cost_scale
+        f["daily_insurance_cost"] *= fixed_cost_scale
+        f["labor_cost_per_hour"] *= labor_cost_scale
 
         fleets.append(f)
 
@@ -136,10 +150,31 @@ def select_fleet_by_debris(num_debris):
 BIG_M = 1e6
 INFEASIBLE_PENALTY = 1e12
 
+
+def _env_int(default, *names):
+    for name in names:
+        raw = os.environ.get(name, "").strip()
+        if raw:
+            return int(raw)
+    return default
+
+
+def _env_bool(default, *names):
+    for name in names:
+        raw = os.environ.get(name, "").strip().lower()
+        if raw:
+            if raw in {"1", "true", "yes", "on"}:
+                return True
+            if raw in {"0", "false", "no", "off"}:
+                return False
+            raise ValueError(f"Invalid boolean value for {name}: {raw}")
+    return default
+
+
 # Metaheuristic parameters
 ALNS_BASE_CONFIG = {
     "elite_size": 5,
-    "iterations": 20000,
+    "iterations": _env_int(20000, "MAIN_ALNS_ITERATIONS", "MAIN_ITERATIONS"),
     "initial_temperature": 4000.0,
     "cooling_rate": 0.9995,
     "restart_stagnation": 600,
@@ -148,65 +183,28 @@ ALNS_BASE_CONFIG = {
 
 ALNS_ADA_CONFIG = {
     "rho": 0.2,
-    "iterations": 20000,
+    "iterations": _env_int(20000, "MAIN_ALNS_ADA_ITERATIONS", "MAIN_ALNS_ITERATIONS", "MAIN_ITERATIONS"),
     "initial_temperature": 4000.0,
     "cooling_rate": 0.9995,
     "restart_stagnation": 600,
     "restart_temperature_floor": 250.0,
-}
-
-Q_LEARNING_CONFIG = {
-    "alpha": 0.15,
-    "gamma": 0.35,
-    "eligibility_lambda": 0.55,
-    "softmax_tau": 1.0,
-    "tau_decay": 0.9999,
-    "min_tau": 0.15,
-    "softmax_tau_min": 0.20,
-    "softmax_tau_max": 1.25,
-    "q_init": 1.0,
 }
 
 # Destroy intensity candidates used by classic/adaptive ALNS.
 ALNS_DESTROY_STRENGTHS = [0.10, 0.15, 0.20, 0.25]
 
-DESTROY_Q_MIN_RATIO = 0.10
-DESTROY_Q_MAX_RATIO = 0.18
 DESTROY_Q_MIN_ABS = 5
 DESTROY_Q_MAX_ABS = 9
 
-Q_DIAGNOSTICS_CONFIG = {
-    "enabled": True,
-    "output_dir": "results/q_diagnostics",
-    "iteration_log_every": 500,
-    "q_snapshot_every": 200,
-}
-
-# The new reward logic is step-wise, so we don't strictly need cost_scale anymore.
-# We'll just define the reward constants here for easy tweaking.
-Q_REWARD_CONFIG = {
-    "global_best": 8.0,
-    "best_feasible_improved": 4.0,
-    "feasible_recovery": 3.0,
-    "improved": 1.5,
-    "accepted": 0.2,
-    "accepted_infeasible": -0.4,
-    "rejected": -0.35,
-    "rejection_streak_penalty": -0.25,
-    "infeasible_streak_penalty": -0.3,
-    "deep_stagnation_penalty": -0.2,
-    "improvement_multiplier": 40.0,
-}
-
 ALNS_Q_CONFIG = {
     "elite_size": 5,
-    "iterations": 20000,
+    "iterations": _env_int(20000, "MAIN_ALNS_Q_ITERATIONS", "MAIN_ITERATIONS"),
     "initial_temperature": 4000.0,
     "cooling_rate": 0.9995,
     "restart_stagnation": 600,
     "restart_temperature_floor": 250.0,
     "restart_tau": 0.30,
-    "stagnation_bins": (800, 4000),
+    "stagnation_bins": (600, 3000),
     "exhausted_window": 500,
     "exhausted_accept_rate": 0.12,
     "topology_blocked_reject_rate": 0.70,
@@ -244,8 +242,51 @@ ALNS_Q_CONFIG = {
     "reward_clip_high": 12.0,
 }
 
+
+def _override_alns_q_from_env():
+    """Allow experiment scripts to tune RL search parameters without editing code."""
+    overrides = {
+        "MAIN_ALNS_Q_VESSEL_DROP_REWARD": ("vessel_drop_reward", float),
+        "MAIN_ALNS_Q_VESSEL_INCREASE_PENALTY": ("vessel_increase_penalty", float),
+        "MAIN_ALNS_Q_TOPOLOGY_BRIDGE_REWARD": ("topology_bridge_reward", float),
+        "MAIN_ALNS_Q_PLATEAU_FAKE_EXPLOIT_PENALTY": ("plateau_fake_exploit_penalty", float),
+        "MAIN_ALNS_Q_SOFT_STEPS": ("soft_infeasible_max_steps", int),
+        "MAIN_ALNS_Q_SOFT_TW": ("soft_infeasible_tw_hours", float),
+        "MAIN_ALNS_Q_SOFT_OVER": ("soft_infeasible_overload_ratio", float),
+        "MAIN_ALNS_Q_STRATEGIC_TW": ("strategic_infeasible_tw_hours", float),
+        "MAIN_ALNS_Q_STRATEGIC_OVER": ("strategic_infeasible_overload_ratio", float),
+        "MAIN_ALNS_Q_STRATEGIC_ACCEPT_PROB": ("strategic_bridge_accept_prob", float),
+        "MAIN_ALNS_Q_BRIDGE_RECOVERY_STEPS": ("bridge_recovery_steps", int),
+        "MAIN_ALNS_Q_NO_DROP_REFINE_STEPS": ("no_drop_refine_steps", int),
+    }
+    for env_name, (key, caster) in overrides.items():
+        raw = os.environ.get(env_name, "").strip()
+        if raw:
+            ALNS_Q_CONFIG[key] = caster(raw)
+
+    raw_bins = os.environ.get("MAIN_ALNS_Q_STAGNATION_BINS", "").strip()
+    if raw_bins:
+        left, right = raw_bins.replace(";", ",").split(",", 1)
+        ALNS_Q_CONFIG["stagnation_bins"] = (int(left), int(right))
+
+
+_override_alns_q_from_env()
+
 # Bật destroy neighbor_graph sau một phần chặng chạy (0.0 -> bật ngay, 1.0 -> gần cuối mới bật)
-RL_NEIGHBOR_ENABLE_RATIO = 0.30
+ALNS_Q_NEIGHBOR_ENABLE_RATIO = float(os.environ.get("MAIN_ALNS_Q_NEIGHBOR_ENABLE_RATIO", "0.30"))
 # Trước mốc bật chính thức, thỉnh thoảng ép 1 bước neighbor để Q có dữ liệu học sớm.
-RL_NEIGHBOR_EARLY_PROBE_PROB = 0.08
-RL_PROGRESS_LOG_EVERY = int(os.environ.get("MAIN_RL_PROGRESS_EVERY", os.environ.get("RL_PROGRESS_LOG_EVERY", "500")))
+ALNS_Q_NEIGHBOR_EARLY_PROBE_PROB = float(os.environ.get("MAIN_ALNS_Q_NEIGHBOR_EARLY_PROBE_PROB", "0.08"))
+PROGRESS_LOG_EVERY = int(os.environ.get("MAIN_PROGRESS_LOG_EVERY", os.environ.get("PROGRESS_LOG_EVERY", "500")))
+
+# Experiment-4 ablation switches. Defaults preserve the tuned Exp3 behavior.
+# Each ablation script disables exactly one mechanism to keep comparisons
+# interpretable.
+ALNS_Q_ABLATION_CONFIG = {
+    "use_q_values": _env_bool(True, "MAIN_ALNS_Q_USE_Q_VALUES"),
+    "use_bridge": _env_bool(True, "MAIN_ALNS_Q_USE_BRIDGE"),
+    "use_neighbor": _env_bool(True, "MAIN_ALNS_Q_USE_NEIGHBOR"),
+    "use_compact_state": _env_bool(True, "MAIN_ALNS_Q_USE_COMPACT_STATE"),
+    "use_pressure_state": _env_bool(True, "MAIN_ALNS_Q_USE_PRESSURE_STATE"),
+}
+
+

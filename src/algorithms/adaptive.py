@@ -1,4 +1,4 @@
-"""Adaptive ALNS variant using the same operator pool as RL."""
+﻿"""Adaptive ALNS variant using the same operator pool as RL."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from src.utils.initialization import construct_initial_solution
 
 from .base_alns import BaseALNS
 from .evaluation import evaluate_solution
-from .rl.operator_utils import curated_actions, route_edges
+from .rl.operator_selection import curated_actions, route_edges
 
 
 class ALNS_ada(BaseALNS):
@@ -64,7 +64,10 @@ class ALNS_ada(BaseALNS):
     def solve(self, iterations=None, **kwargs):
         if iterations is None:
             iterations = config.ALNS_ADA_CONFIG["iterations"]
-        log_every = max(1, int(getattr(config, "RL_PROGRESS_LOG_EVERY", 500)))
+        time_limit_seconds = self.resolve_time_limit_seconds(
+            self.dataset, kwargs.get("time_limit_seconds")
+        )
+        log_every = max(1, int(getattr(config, "PROGRESS_LOG_EVERY", 500)))
 
         t0 = time.time()
         solution = self.initial_solution()
@@ -76,6 +79,7 @@ class ALNS_ada(BaseALNS):
         cost_history = []
         best_iter = 0
         temperature = config.ALNS_ADA_CONFIG["initial_temperature"]
+        stopping_reason = "iteration_limit"
 
         if solution_is_feasible(solution.routes, self.dataset):
             best_feasible_solution = deepcopy(solution)
@@ -83,6 +87,9 @@ class ALNS_ada(BaseALNS):
             self._store_elite(elite_pool, solution)
 
         for iteration in range(iterations):
+            if self.time_limit_reached(t0, time_limit_seconds):
+                stopping_reason = "time_limit"
+                break
             old_cost = solution.cost
             prev_best_feasible_cost = best_feasible_cost
             old_routes = [r[:] for r in solution.routes]
@@ -212,6 +219,11 @@ class ALNS_ada(BaseALNS):
                 )
 
         exec_time = time.time() - t0
+        run_metadata = {
+            "time_limit_seconds": time_limit_seconds,
+            "completed_iterations": len(cost_history),
+            "stopping_reason": stopping_reason,
+        }
         print("best feasible cost:", best_feasible_cost)
 
         if best_feasible_solution is None:
@@ -224,6 +236,7 @@ class ALNS_ada(BaseALNS):
                 "final_routes": [],
                 "execution_time": exec_time,
                 "cost_history": cost_history,
+                **run_metadata,
             }
 
         return {
@@ -234,7 +247,10 @@ class ALNS_ada(BaseALNS):
             "final_routes": best_feasible_solution.routes,
             "execution_time": exec_time,
             "cost_history": cost_history,
+            **run_metadata,
         }
 
 
 __all__ = ["ALNS_ada"]
+
+

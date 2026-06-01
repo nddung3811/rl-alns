@@ -5,7 +5,7 @@ import math
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 from src.utils.fitness import route_constraint_report
 from src.utils.result_writer import RESULT_FIELDNAMES
@@ -109,6 +109,8 @@ def build_run_summary(dataset_name: str, dataset: Any, result: Dict[str, Any]) -
         default=0.0
     )
     total_tw_violation_h = sum(v["time_window_violation"] for v in vessels)
+    total_capacity_violation = sum(v["capacity_violation"] for v in vessels)
+    total_fuel_violation = sum(v["fuel_violation"] for v in vessels)
     avg_tw_slack_h = (
         sum(v["avg_tw_slack"] for v in vessels) / len(vessels)
         if vessels else 0.0
@@ -119,6 +121,8 @@ def build_run_summary(dataset_name: str, dataset: Any, result: Dict[str, Any]) -
         and len(report["missing_nodes"]) == 0
         and len(report["extra_nodes"]) == 0
         and total_tw_violation_h <= 1e-9
+        and total_capacity_violation <= 1e-9
+        and total_fuel_violation <= 1e-9
         and math.isfinite(result["final_cost"])
     )
 
@@ -136,6 +140,8 @@ def build_run_summary(dataset_name: str, dataset: Any, result: Dict[str, Any]) -
         "avg_route_time_h": avg_route_time_h,
         "max_route_time_h": max_route_time_h,
         "total_tw_violation_h": total_tw_violation_h,
+        "total_capacity_violation": total_capacity_violation,
+        "total_fuel_violation": total_fuel_violation,
         "avg_tw_slack_h": avg_tw_slack_h,
         "total_service_points": total_service_points,
         "duplicate_nodes": report["duplicate_nodes"],
@@ -145,96 +151,3 @@ def build_run_summary(dataset_name: str, dataset: Any, result: Dict[str, Any]) -
     }
 
 
-def format_algorithm_report(algorithm_name: str, result: Dict[str, Any], summary: Dict[str, Any]) -> str:
-    """Generate formatted report string for algorithm results."""
-    lines = [
-        f"{algorithm_name} completed in {result['execution_time']:.4f} seconds",
-        f"Initial cost: {result['initial_cost']:.2f}",
-        f"Final   cost: {result['final_cost']:.2f}",
-        "Outcome: "
-        f"{'feasible' if summary['feasible'] else 'infeasible'} | "
-        f"used_vessels={summary['used_vessels']}/{summary['fleet_count']} | "
-        f"total_debris={summary['total_debris']:.2f}/{summary['total_capacity']:.2f} tons",
-        "Aggregate: "
-        f"avg_util={summary['avg_capacity_util_pct']:.1f}% | "
-        f"max_util={summary['max_capacity_util_pct']:.1f}% | "
-        f"avg_route_time={summary['avg_route_time_h']:.2f} h | "
-        f"max_route_time={summary['max_route_time_h']:.2f} h | "
-        f"tw_violation={summary['total_tw_violation_h']:.2f} h | "
-        f"avg_tw_slack={summary['avg_tw_slack_h']:.2f} h",
-    ]
-    
-    routes = result.get("final_routes", [])
-    if routes:
-        lines.append("Final routes by vessel:")
-        for k, route in enumerate(routes, start=1):
-            lines.append(f"  Vessel {k}: {route}")
-    
-    return "\n".join(lines) + "\n"
-
-
-def format_comparison_table(dataset_name: str, summaries: List[Dict[str, Any]]) -> str:
-    """Generate formatted comparison table for multiple algorithms."""
-    feasible_costs = [
-        item["best_cost"]
-        for item in summaries
-        if item["feasible_runs"] > 0 and math.isfinite(item["best_cost"])
-    ]
-    best_cost = min(feasible_costs) if feasible_costs else math.inf
-
-    lines = [f"Comparison summary for {dataset_name}:"]
-    header = (
-        f"{'Algorithm':<12}"
-        f"{'BestCost':>12}"
-        f"{'MeanCost':>12}"
-        f"{'Gap%':>10}"
-        f"{'BestT':>10}"
-        f"{'MeanT':>10}"
-        f"{'Feas':>8}"
-        f"{'Used':>8}"
-        f"{'AvgUtil':>10}"
-        f"{'TWViol':>10}"
-    )
-    lines.append(header)
-    lines.append("-" * len(header))
-
-    for item in summaries:
-        gap_pct = (
-            100.0 * (item["best_cost"] - best_cost) / best_cost
-            if math.isfinite(best_cost) and best_cost > 0 and math.isfinite(item["best_cost"])
-            else math.inf
-        )
-        gap_txt = f"{gap_pct:.2f}" if math.isfinite(gap_pct) else "NA"
-        best_txt = f"{item['best_cost']:.2f}" if math.isfinite(item["best_cost"]) else "inf"
-        mean_txt = f"{item['mean_cost']:.2f}" if math.isfinite(item["mean_cost"]) else "inf"
-
-        lines.append(
-            f"{item['algorithm']:<12}"
-            f"{best_txt:>12}"
-            f"{mean_txt:>12}"
-            f"{gap_txt:>10}"
-            f"{item['best_execution_time']:>10.2f}"
-            f"{item['mean_execution_time']:>10.2f}"
-            f"{item['feasible_runs']:>8}"
-            f"{item['best_summary']['used_vessels']:>8}"
-            f"{item['mean_avg_capacity_util_pct']:>10.1f}"
-            f"{item['mean_total_tw_violation_h']:>10.2f}"
-        )
-    
-    return "\n".join(lines) + "\n"
-
-
-def ensure_algorithm_dirs(run_output_dir: Path, algorithm_slug: str) -> Dict[str, Path]:
-    """Create algorithm-specific output directories."""
-    base_dir = run_output_dir / algorithm_slug
-    figures_dir = base_dir / "figures"
-    per_run_dir = base_dir / "per_run"
-    
-    figures_dir.mkdir(parents=True, exist_ok=True)
-    per_run_dir.mkdir(parents=True, exist_ok=True)
-    
-    return {
-        "base_dir": base_dir,
-        "figures_dir": figures_dir,
-        "per_run_dir": per_run_dir,
-    }

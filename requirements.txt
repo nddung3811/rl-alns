@@ -1,0 +1,8 @@
+matplotlib>=3.8,<4
+numpy>=1.26,<3
+pandas>=2.0,<3
+scipy>=1.11,<2
+seaborn>=0.13,<1
+
+# Development and regression tests
+pytest>=8,<9

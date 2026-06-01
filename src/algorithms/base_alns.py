@@ -1,14 +1,15 @@
 """Shared abstractions for ALNS-family algorithms.
 
 This module defines the common interface and reusable helpers for ALNS
-variants. The current project still keeps some legacy concrete algorithm
-implementations for compatibility, but new code should build from this module.
+variants. New concrete implementations should build from this module.
 """
 
 from __future__ import annotations
 
 import math
+import os
 import random
+import time
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from typing import Any, Sequence
@@ -26,6 +27,36 @@ class BaseALNS(ABC):
         self.relatedness_matrix = build_relatedness_matrix(dataset)
         self.neighbor_graph = np.full((dataset.n_points, dataset.n_points), float("inf"))
         self.elite_size = elite_size
+
+    @staticmethod
+    def resolve_time_limit_seconds(dataset: Any, explicit: Any = None) -> float | None:
+        """Resolve an optional wall-clock limit while preserving legacy runs."""
+        if explicit is not None:
+            value = float(explicit)
+            return value if value > 0 else None
+
+        fixed_limit = os.getenv("MAIN_TIME_LIMIT_SECONDS", "").strip()
+        if fixed_limit:
+            value = float(fixed_limit)
+            return value if value > 0 else None
+
+        per_debris_limit = os.getenv(
+            "MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS", ""
+        ).strip()
+        if not per_debris_limit:
+            return None
+
+        value = float(per_debris_limit)
+        if value <= 0:
+            return None
+        return value * len(getattr(dataset, "debris_indices", []))
+
+    @staticmethod
+    def time_limit_reached(start_time: float, time_limit_seconds: float | None) -> bool:
+        return (
+            time_limit_seconds is not None
+            and time.time() - start_time >= time_limit_seconds
+        )
 
     def _solution_signature(self, solution: Any) -> tuple:
         normalized = [tuple(route) for route in solution.routes if route]
@@ -57,7 +88,7 @@ class BaseALNS(ABC):
 
     @staticmethod
     def copy_solution(solution: Any) -> Any:
-        """Copy a solution while preserving legacy implementations."""
+        """Copy a solution without assuming a concrete solution class."""
         if hasattr(solution, "copy"):
             return solution.copy()
         return deepcopy(solution)
