@@ -7,11 +7,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PAPER_SCRIPTS = REPO_ROOT / "experiments" / "paper"
 
 
-def test_exp3_all_runner_lists_main_algorithms_in_order():
+def test_exp3_all_runner_invokes_resumable_python_protocol():
     content = (PAPER_SCRIPTS / "run_exp3_time_budget_all.ps1").read_text(encoding="utf-8")
 
-    assert '$Algorithms = @("ALNS", "ALNS-Ada", "ALNS-Q")' in content
-    assert "run_exp3_time_budget.ps1" in content
+    assert "scripts/run_exp3_time_budget.py" in content
+    assert "--overwrite" in content
+    assert "foreach ($Algorithm" not in content
 
 
 def test_exp3_runner_is_sequential_only():
@@ -22,6 +23,17 @@ def test_exp3_runner_is_sequential_only():
     assert "MAIN_RUN_MODE" not in content
     assert "exp3_time_budget/sequential/$Slug" in content
     assert "[int]$SecondsPerDebris = 5" in content
+
+
+def test_exp3_python_runner_orders_instance_then_algorithm_then_seed():
+    content = (REPO_ROOT / "scripts" / "run_exp3_time_budget.py").read_text(encoding="utf-8")
+
+    dataset_loop = content.index("for dataset_name in datasets:")
+    algorithm_loop = content.index("for algorithm_name in algorithms:", dataset_loop)
+    seed_loop = content.index("for run_id in range(1, args.runs + 1):", algorithm_loop)
+    assert dataset_loop < algorithm_loop < seed_loop
+    assert "load_done_set(all_runs_csv)" in content
+    assert "write_run_row(all_runs_csv, run_data)" in content
 
 
 def test_main_has_no_parallel_execution_mode():
@@ -51,12 +63,12 @@ def test_documented_exp3_scripts_exist():
 
 
 def test_exp3_reads_selected_params_from_config():
-    content = (PAPER_SCRIPTS / "run_exp3_time_budget.ps1").read_text(encoding="utf-8")
+    content = (REPO_ROOT / "scripts" / "run_exp3_time_budget.py").read_text(encoding="utf-8")
 
-    assert "clear_selected_param_overrides.ps1" in content
-    assert "MAIN_ALNS_COMMON_INITIAL_TEMPERATURE =" not in content
-    assert "MAIN_ALNS_ADA_RHO =" not in content
-    assert "MAIN_ALNS_Q_ALPHA =" not in content
+    assert 'os.environ.pop(name, None)' in content
+    assert 'os.environ["MAIN_ALNS_COMMON_INITIAL_TEMPERATURE"]' not in content
+    assert 'os.environ["MAIN_ALNS_ADA_RHO"]' not in content
+    assert 'os.environ["MAIN_ALNS_Q_ALPHA"]' not in content
 
 
 def test_main_exposes_only_three_operator_selection_policies():

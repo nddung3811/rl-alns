@@ -111,12 +111,20 @@ Tinh chinh tham so duoc tach thanh ba pha: tham so ALNS dung chung, he so
 .\experiments\paper\run_exp1_confirm.ps1
 ```
 
-Thuc nghiem chat luong va hoi tu chay tuan tu tren mot terminal. Toan bo bo du
-lieu duoc xu ly lan luot cho `ALNS`, `ALNS-Ada`, sau do `ALNS-Q`.
+Thuc nghiem chat luong va hoi tu chay tuan tu tren mot terminal. Voi moi bo du
+lieu, runner chay lan luot `ALNS`, `ALNS-Ada`, `ALNS-Q` va cac seed tuong ung
+truoc khi chuyen sang bo tiep theo. Ket qua duoc ghi sau tung run; neu job server
+bi ngat, chay lai cung lenh se tu dong bo qua cac run da hoan tat.
 
 ```powershell
 .\experiments\paper\run_exp3_time_budget_all.ps1
 python scripts\summarize_exp3_time_budget.py
+```
+
+Tren server Linux co the goi truc tiep:
+
+```bash
+python -u scripts/run_exp3_time_budget.py
 ```
 
 Chi phi tuyet doi chi duoc tong hop trong cung mot bo du lieu con. Khi tong hop

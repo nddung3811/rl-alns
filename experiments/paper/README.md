@@ -80,6 +80,16 @@ total. The default wall-clock budget is `5N` seconds for an instance with
 `N` debris locations. Every run still writes its final solution and
 time-indexed convergence history.
 
+The runner processes one instance at a time. For that instance it evaluates
+`ALNS`, `ALNS-Ada`, and `ALNS-Q`, including all seeds, before moving to the next
+instance. It appends every finished run to a stable `all_runs.csv`. If a server
+job is interrupted, invoke the same command again to skip completed
+instance-policy-seed tuples and resume the remaining work. On Linux, run:
+
+```bash
+python -u scripts/run_exp3_time_budget.py
+```
+
 Report cost statistics separately for each instance. Relative gaps and ranks may
 be summarized across instances; absolute costs from different instances must not
 be pooled into one mean.

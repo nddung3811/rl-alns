@@ -7,7 +7,9 @@ import numpy as np
 import pandas as pd
 
 
-ROOT = Path("results/paper_experiments/exp3_time_budget/sequential")
+ROOT = Path("results/paper_experiments/exp3_time_budget")
+UNIFIED_RUNS = ROOT / "all_runs.csv"
+LEGACY_ROOT = ROOT / "sequential"
 OUT = Path("results/paper_experiments/summary/exp3_time_budget")
 POLICIES = {
     "alns": "ALNS",
@@ -17,9 +19,9 @@ POLICIES = {
 
 
 def latest_all_runs(slug: str) -> Path:
-    candidates = sorted((ROOT / slug).glob("run_*/all_runs.csv"))
+    candidates = sorted((LEGACY_ROOT / slug).glob("run_*/all_runs.csv"))
     if not candidates:
-        raise FileNotFoundError(f"No completed run found for {slug} below {ROOT}")
+        raise FileNotFoundError(f"No completed run found for {slug} below {LEGACY_ROOT}")
     return candidates[-1]
 
 
@@ -45,14 +47,19 @@ def strict_feasible(frame: pd.DataFrame) -> pd.Series:
 
 
 def load_runs() -> pd.DataFrame:
-    frames = []
-    for slug, policy in POLICIES.items():
-        source = latest_all_runs(slug)
-        frame = pd.read_csv(source, low_memory=False)
-        frame["policy"] = policy
-        frame["source_file"] = source.as_posix()
-        frames.append(frame)
-    runs = pd.concat(frames, ignore_index=True)
+    if UNIFIED_RUNS.exists():
+        runs = pd.read_csv(UNIFIED_RUNS, low_memory=False)
+        runs["policy"] = runs["algorithm"]
+        runs["source_file"] = UNIFIED_RUNS.as_posix()
+    else:
+        frames = []
+        for slug, policy in POLICIES.items():
+            source = latest_all_runs(slug)
+            frame = pd.read_csv(source, low_memory=False)
+            frame["policy"] = policy
+            frame["source_file"] = source.as_posix()
+            frames.append(frame)
+        runs = pd.concat(frames, ignore_index=True)
     runs["dataset"] = runs["dataset"].astype(str).str.replace("\\", "/", regex=False)
     runs["n_debris"] = runs["dataset"].map(debris_size)
     for name in (
