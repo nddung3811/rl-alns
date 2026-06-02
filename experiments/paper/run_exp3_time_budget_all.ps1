@@ -1,6 +1,6 @@
 param(
     [int]$Runs = 10,
-    [int]$SecondsPerDebris = 10,
+    [int]$SecondsPerDebris = 5,
     [int]$MaxIterations = 100000000,
     [int]$BaseSeed = 20450806,
     [switch]$DryRun
@@ -18,6 +18,7 @@ foreach ($Algorithm in $Algorithms) {
         -MaxIterations $MaxIterations `
         -BaseSeed $BaseSeed `
         -DryRun:$DryRun
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 Write-Host "=== Experiment 3 time budget completed for all algorithms ==="

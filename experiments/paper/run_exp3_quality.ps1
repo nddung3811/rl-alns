@@ -9,6 +9,7 @@
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $Repo
+. "$PSScriptRoot\clear_selected_param_overrides.ps1"
 
 $Slug = $Algorithm.ToLower().Replace("-", "_").Replace(" ", "_")
 
@@ -62,19 +63,10 @@ Remove-Item Env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS -ErrorAction SilentlyContinue
 $env:MAIN_BASE_SEED = "$BaseSeed"
 $env:MAIN_DATASETS = ($Datasets -join ",")
 
-# Tuned Q-learning-assisted ALNS configuration selected from Experiment 1.
-$env:MAIN_ALNS_Q_ALPHA = "0.10"
-$env:MAIN_ALNS_Q_GAMMA = "0.40"
-$env:MAIN_ALNS_Q_TAU = "1.20"
-$env:MAIN_ALNS_Q_TAU_MIN = "0.50"
-$env:MAIN_ALNS_Q_TAU_DECAY = "0.9995"
-$env:MAIN_ALNS_Q_STAGNATION_BINS = "600,3000"
-$env:MAIN_ALNS_Q_NEIGHBOR_ENABLE_RATIO = "0.30"
-$env:MAIN_ALNS_Q_NEIGHBOR_EARLY_PROBE_PROB = "0.08"
-
 Write-Host "=== Experiment 3 quality: algorithm=$Algorithm datasets=$($Datasets.Count) ==="
 $Datasets | ForEach-Object { Write-Host "  $_" }
 python -u main.py
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 
 

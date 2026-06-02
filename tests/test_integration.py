@@ -21,6 +21,7 @@ def test_exp3_runner_is_sequential_only():
     assert "ChunkCount" not in content
     assert "MAIN_RUN_MODE" not in content
     assert "exp3_time_budget/sequential/$Slug" in content
+    assert "[int]$SecondsPerDebris = 5" in content
 
 
 def test_main_has_no_parallel_execution_mode():
@@ -33,6 +34,10 @@ def test_main_has_no_parallel_execution_mode():
 
 def test_documented_exp3_scripts_exist():
     expected = {
+        "clear_selected_param_overrides.ps1",
+        "run_exp1_common_tuning.ps1",
+        "run_exp1_ada_rho_tuning.ps1",
+        "run_exp1_q_tuning.ps1",
         "run_exp1_tuning.ps1",
         "run_exp1_confirm.ps1",
         "run_exp3_quality.ps1",
@@ -43,6 +48,15 @@ def test_documented_exp3_scripts_exist():
     }
 
     assert expected <= {path.name for path in PAPER_SCRIPTS.glob("*.ps1")}
+
+
+def test_exp3_reads_selected_params_from_config():
+    content = (PAPER_SCRIPTS / "run_exp3_time_budget.ps1").read_text(encoding="utf-8")
+
+    assert "clear_selected_param_overrides.ps1" in content
+    assert "MAIN_ALNS_COMMON_INITIAL_TEMPERATURE =" not in content
+    assert "MAIN_ALNS_ADA_RHO =" not in content
+    assert "MAIN_ALNS_Q_ALPHA =" not in content
 
 
 def test_main_exposes_only_three_operator_selection_policies():

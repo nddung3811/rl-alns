@@ -159,6 +159,14 @@ def _env_int(default, *names):
     return default
 
 
+def _env_float(default, *names):
+    for name in names:
+        raw = os.environ.get(name, "").strip()
+        if raw:
+            return float(raw)
+    return default
+
+
 def _env_bool(default, *names):
     for name in names:
         raw = os.environ.get(name, "").strip().lower()
@@ -171,40 +179,73 @@ def _env_bool(default, *names):
     return default
 
 
-# Metaheuristic parameters
-ALNS_BASE_CONFIG = {
+# Selected paper parameters. Update only these three blocks after Experiment 1.
+# Experiment scripts read them as the single source of truth.
+SELECTED_ALNS_COMMON_CONFIG = {
     "elite_size": 5,
-    "iterations": _env_int(20000, "MAIN_ALNS_ITERATIONS", "MAIN_ITERATIONS"),
     "initial_temperature": 4000.0,
     "cooling_rate": 0.9995,
     "restart_stagnation": 600,
     "restart_temperature_floor": 250.0,
+    "destroy_q_min_abs": 5,
+    "destroy_q_max_abs": 9,
+}
+
+SELECTED_ALNS_ADA_CONFIG = {
+    "rho": 0.20,
+}
+
+SELECTED_ALNS_Q_CONFIG = {
+    "alpha": 0.10,
+    "gamma": 0.40,
+    "tau": 1.20,
+    "tau_min": 0.50,
+    "tau_decay": 0.9995,
+    "stagnation_bins": (600, 3000),
+    "neighbor_enable_ratio": 0.30,
+    "neighbor_early_probe_prob": 0.08,
+}
+
+
+# Effective parameters may be overridden temporarily by tuning scripts.
+ALNS_COMMON_CONFIG = {
+    "elite_size": _env_int(SELECTED_ALNS_COMMON_CONFIG["elite_size"], "MAIN_ALNS_COMMON_ELITE_SIZE"),
+    "initial_temperature": _env_float(SELECTED_ALNS_COMMON_CONFIG["initial_temperature"], "MAIN_ALNS_COMMON_INITIAL_TEMPERATURE"),
+    "cooling_rate": _env_float(SELECTED_ALNS_COMMON_CONFIG["cooling_rate"], "MAIN_ALNS_COMMON_COOLING_RATE"),
+    "restart_stagnation": _env_int(SELECTED_ALNS_COMMON_CONFIG["restart_stagnation"], "MAIN_ALNS_COMMON_RESTART_STAGNATION"),
+    "restart_temperature_floor": _env_float(SELECTED_ALNS_COMMON_CONFIG["restart_temperature_floor"], "MAIN_ALNS_COMMON_RESTART_TEMPERATURE_FLOOR"),
+}
+
+ALNS_BASE_CONFIG = {
+    **ALNS_COMMON_CONFIG,
+    "iterations": _env_int(20000, "MAIN_ALNS_ITERATIONS", "MAIN_ITERATIONS"),
 }
 
 ALNS_ADA_CONFIG = {
-    "rho": 0.2,
+    **ALNS_COMMON_CONFIG,
+    "rho": _env_float(SELECTED_ALNS_ADA_CONFIG["rho"], "MAIN_ALNS_ADA_RHO"),
     "iterations": _env_int(20000, "MAIN_ALNS_ADA_ITERATIONS", "MAIN_ALNS_ITERATIONS", "MAIN_ITERATIONS"),
-    "initial_temperature": 4000.0,
-    "cooling_rate": 0.9995,
-    "restart_stagnation": 600,
-    "restart_temperature_floor": 250.0,
 }
 
 # Destroy intensity candidates used by classic/adaptive ALNS.
 ALNS_DESTROY_STRENGTHS = [0.10, 0.15, 0.20, 0.25]
 
-DESTROY_Q_MIN_ABS = 5
-DESTROY_Q_MAX_ABS = 9
+DESTROY_Q_MIN_ABS = _env_int(SELECTED_ALNS_COMMON_CONFIG["destroy_q_min_abs"], "MAIN_DESTROY_Q_MIN_ABS")
+DESTROY_Q_MAX_ABS = _env_int(SELECTED_ALNS_COMMON_CONFIG["destroy_q_max_abs"], "MAIN_DESTROY_Q_MAX_ABS")
+
+ALNS_Q_SELECTOR_CONFIG = {
+    "alpha": _env_float(SELECTED_ALNS_Q_CONFIG["alpha"], "MAIN_ALNS_Q_ALPHA"),
+    "gamma": _env_float(SELECTED_ALNS_Q_CONFIG["gamma"], "MAIN_ALNS_Q_GAMMA"),
+    "tau": _env_float(SELECTED_ALNS_Q_CONFIG["tau"], "MAIN_ALNS_Q_TAU"),
+    "tau_min": _env_float(SELECTED_ALNS_Q_CONFIG["tau_min"], "MAIN_ALNS_Q_TAU_MIN"),
+    "tau_decay": _env_float(SELECTED_ALNS_Q_CONFIG["tau_decay"], "MAIN_ALNS_Q_TAU_DECAY"),
+}
 
 ALNS_Q_CONFIG = {
-    "elite_size": 5,
+    **ALNS_COMMON_CONFIG,
     "iterations": _env_int(20000, "MAIN_ALNS_Q_ITERATIONS", "MAIN_ITERATIONS"),
-    "initial_temperature": 4000.0,
-    "cooling_rate": 0.9995,
-    "restart_stagnation": 600,
-    "restart_temperature_floor": 250.0,
     "restart_tau": 0.30,
-    "stagnation_bins": (600, 3000),
+    "stagnation_bins": SELECTED_ALNS_Q_CONFIG["stagnation_bins"],
     "exhausted_window": 500,
     "exhausted_accept_rate": 0.12,
     "topology_blocked_reject_rate": 0.70,
@@ -273,9 +314,9 @@ def _override_alns_q_from_env():
 _override_alns_q_from_env()
 
 # Bật destroy neighbor_graph sau một phần chặng chạy (0.0 -> bật ngay, 1.0 -> gần cuối mới bật)
-ALNS_Q_NEIGHBOR_ENABLE_RATIO = float(os.environ.get("MAIN_ALNS_Q_NEIGHBOR_ENABLE_RATIO", "0.30"))
+ALNS_Q_NEIGHBOR_ENABLE_RATIO = _env_float(SELECTED_ALNS_Q_CONFIG["neighbor_enable_ratio"], "MAIN_ALNS_Q_NEIGHBOR_ENABLE_RATIO")
 # Trước mốc bật chính thức, thỉnh thoảng ép 1 bước neighbor để Q có dữ liệu học sớm.
-ALNS_Q_NEIGHBOR_EARLY_PROBE_PROB = float(os.environ.get("MAIN_ALNS_Q_NEIGHBOR_EARLY_PROBE_PROB", "0.08"))
+ALNS_Q_NEIGHBOR_EARLY_PROBE_PROB = _env_float(SELECTED_ALNS_Q_CONFIG["neighbor_early_probe_prob"], "MAIN_ALNS_Q_NEIGHBOR_EARLY_PROBE_PROB")
 PROGRESS_LOG_EVERY = int(os.environ.get("MAIN_PROGRESS_LOG_EVERY", os.environ.get("PROGRESS_LOG_EVERY", "500")))
 
 # Experiment-4 ablation switches. Defaults preserve the tuned Exp3 behavior.

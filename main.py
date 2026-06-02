@@ -16,20 +16,6 @@ import matplotlib
 
 matplotlib.use("Agg")
 
-# Direct runs use the paper setting unless a runner overrides it.
-PAPER_TUNED_RL_DEFAULTS = {
-    "MAIN_ALNS_Q_ALPHA": "0.10",
-    "MAIN_ALNS_Q_GAMMA": "0.40",
-    "MAIN_ALNS_Q_TAU": "1.20",
-    "MAIN_ALNS_Q_TAU_MIN": "0.50",
-    "MAIN_ALNS_Q_TAU_DECAY": "0.9995",
-    "MAIN_ALNS_Q_STAGNATION_BINS": "600,3000",
-    "MAIN_ALNS_Q_NEIGHBOR_ENABLE_RATIO": "0.30",
-    "MAIN_ALNS_Q_NEIGHBOR_EARLY_PROBE_PROB": "0.08",
-}
-for _name, _value in PAPER_TUNED_RL_DEFAULTS.items():
-    os.environ.setdefault(_name, _value)
-
 import config
 from src.algorithms import ALNS, ALNS_ada
 from src.algorithms.rl.q_assisted import ALNS_Q

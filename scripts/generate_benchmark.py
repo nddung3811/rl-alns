@@ -502,7 +502,7 @@ def main() -> None:
     parser.add_argument("--sizes", default="10,20,30,50,100,200", help="Comma-separated debris sizes.")
     parser.add_argument("--families", default="normal,clustered_outliers,heterogeneous", help="Comma-separated families.")
     parser.add_argument("--maps", type=int, default=10, help="Instances per size/family.")
-    parser.add_argument("--seed", type=int, default=20260522, help="Base seed.")
+    parser.add_argument("--seed", type=int, default=20260525, help="Base seed.")
     args = parser.parse_args()
 
     root = Path(args.root)

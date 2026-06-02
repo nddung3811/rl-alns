@@ -72,7 +72,11 @@ python main.py
 - `MAIN_ITERATIONS`, `MAIN_ALNS_ITERATIONS`, `MAIN_ALNS_ADA_ITERATIONS`, `MAIN_ALNS_Q_ITERATIONS`
 - `MAIN_ALNS_Q_ALPHA`, `MAIN_ALNS_Q_GAMMA`, `MAIN_ALNS_Q_TAU`
 - `MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS`: ngan sach thoi gian theo moi diem rac;
-  protocol Exp3 dat gia tri `10`.
+  protocol Exp3 dat gia tri `5`.
+
+Sau khi tinh chinh tham so, chi cap nhat ba block `SELECTED_ALNS_COMMON_CONFIG`,
+`SELECTED_ALNS_ADA_CONFIG`, va `SELECTED_ALNS_Q_CONFIG` trong `config.py`.
+Runner bao cao tu doc cac gia tri nay; khong can sua tung script PowerShell.
 
 Benchmark bao cao va ma tran khoang cach da duoc kem trong repo. Khi can tao
 lai bo du lieu theo seed co dinh:
@@ -97,9 +101,13 @@ Bao cao danh gia ba chinh sach lua chon toan tu trong cung mot khung ALNS:
 - `ALNS-Ada`: roulette thich nghi theo diem lich su.
 - `ALNS-Q`: lua chon co ho tro Q-learning theo trang thai.
 
-Buoc xac nhan tham so dung bo calibration doc lap:
+Tinh chinh tham so duoc tach thanh ba pha: tham so ALNS dung chung, he so
+`rho` cua `ALNS-Ada`, va tham so rieng cua `ALNS-Q`.
 
 ```powershell
+.\experiments\paper\run_exp1_common_tuning.ps1
+.\experiments\paper\run_exp1_ada_rho_tuning.ps1
+.\experiments\paper\run_exp1_q_tuning.ps1
 .\experiments\paper\run_exp1_confirm.ps1
 ```
 

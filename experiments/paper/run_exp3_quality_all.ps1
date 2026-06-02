@@ -14,6 +14,7 @@ foreach ($Alg in $Algorithms) {
         -Iterations $Iterations `
         -Runs $Runs `
         -BaseSeed $BaseSeed
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 Write-Host "=== Experiment 3 quality completed for all algorithms ==="

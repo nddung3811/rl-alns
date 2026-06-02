@@ -11,6 +11,23 @@ CAPACITY_PENALTY = 2000
 FUEL_PENALTY = 150
 
 
+def reset_route_caches(ds):
+    """Reset per-run route caches so each solver receives the same conditions."""
+    ds._route_fitness_cache = {}
+    ds._route_report_cache = {}
+
+
+def _route_cache(ds, attribute):
+    cache = getattr(ds, attribute, None)
+    if cache is None:
+        cache = {}
+        setattr(ds, attribute, cache)
+    max_entries = int(getattr(config, "ROUTE_CACHE_MAX_ENTRIES", 100000))
+    if max_entries > 0 and len(cache) >= max_entries:
+        cache.clear()
+    return cache
+
+
 def _travel_time_hours(distance_km, speed_kmh):
     if speed_kmh <= 0:
         return math.inf
@@ -77,8 +94,7 @@ def marine_fitness_routes(routes, ds: MarineDataset):
     for i, route in enumerate(routes):
         if not route:
             continue
-        fleet = ds.fleets[i]
-        total_cost += _simulate_route_for_vessel(route, fleet, ds)
+        total_cost += marine_route_fitness(route, i, ds)
     return total_cost
 
 
@@ -88,7 +104,11 @@ def marine_route_fitness(route, route_idx, ds: MarineDataset):
         return 0.0
     if route_idx >= len(ds.fleets):
         return BIG_M
-    return _simulate_route_for_vessel(route, ds.fleets[route_idx], ds)
+    key = (route_idx, tuple(route))
+    cache = _route_cache(ds, "_route_fitness_cache")
+    if key not in cache:
+        cache[key] = _simulate_route_for_vessel(route, ds.fleets[route_idx], ds)
+    return cache[key]
 
 
 def marine_route_report(route, route_idx, ds: MarineDataset):
@@ -98,6 +118,11 @@ def marine_route_report(route, route_idx, ds: MarineDataset):
     route_cost, and feasibility flags. Cost uses marine_route_fitness, so all
     penalties stay identical to full solution evaluation.
     """
+    key = (route_idx, tuple(route))
+    cache = _route_cache(ds, "_route_report_cache")
+    if key in cache:
+        return dict(cache[key])
+
     if route and route_idx >= len(ds.fleets):
         return {
             "vessel_index": route_idx + 1,
@@ -177,7 +202,7 @@ def marine_route_report(route, route_idx, ds: MarineDataset):
         and fuel_violation <= 1e-9
     )
 
-    return {
+    report = {
         "vessel_index": route_idx + 1,
         "load": load,
         "capacity": capacity,
@@ -194,6 +219,8 @@ def marine_route_report(route, route_idx, ds: MarineDataset):
         "route_cost": route_cost,
         "feasible": feasible,
     }
+    cache[key] = report
+    return dict(report)
 
 
 def is_route_feasible(route, fleet_cfg, ds):

@@ -14,7 +14,7 @@ framework:
 - `ALNS-Q`: state-aware Q-assisted selection.
 
 The three policies use the same datasets, objective function, feasibility checks,
-destroy--repair pool, seed budget, and iteration budget. Exploratory baselines such
+destroy--repair pool, seed budget, and wall-clock budget. Exploratory baselines such
 as ACO, nearest-neighbor, and adapted external selectors are intentionally excluded
 from the documented workflow.
 
@@ -27,13 +27,28 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 ## Experiment 1: Parameter Tuning
 
-Stage 1 screens RL-specific parameters on the three validation instances:
+Experiment 1 is split into three screening phases. Exp1-A tunes common ALNS
+parameters with the neutral random-selection policy. Exp1-B tunes only the
+adaptive reaction factor `rho`. Exp1-C tunes RL-specific parameters after the
+shared settings have been frozen.
 
 ```powershell
-.\experiments\paper\run_exp1_tuning.ps1
+.\experiments\paper\run_exp1_common_tuning.ps1
+.\experiments\paper\run_exp1_ada_rho_tuning.ps1
+.\experiments\paper\run_exp1_q_tuning.ps1
 ```
 
-Stage 2 confirms the shortlisted settings on an independent calibration instance
+The screening phases use the three validation instances. After each phase, update
+only the corresponding selected-parameter block in `config.py`:
+
+- `SELECTED_ALNS_COMMON_CONFIG` after Exp1-A.
+- `SELECTED_ALNS_ADA_CONFIG` after Exp1-B.
+- `SELECTED_ALNS_Q_CONFIG` after Exp1-C and confirmation.
+
+The PowerShell runners read these blocks automatically. Do not copy frozen values
+manually into individual runner files.
+
+The next stage confirms the shortlisted Q-specific settings on an independent calibration instance
 that is not used by Experiment 3:
 
 ```powershell
@@ -61,7 +76,7 @@ convergence histories, so a separate convergence experiment is not required.
 The test set contains 36 instances: 6 sizes (`10`, `20`, `30`, `50`, `100`,
 and `200`), 3 families, and 2 instances per family-size pair. Each policy is
 executed with 10 independent seeds on each instance, yielding 1080 runs in
-total. The default wall-clock budget is `10N` seconds for an instance with
+total. The default wall-clock budget is `5N` seconds for an instance with
 `N` debris locations. Every run still writes its final solution and
 time-indexed convergence history.
 
@@ -69,7 +84,8 @@ Report cost statistics separately for each instance. Relative gaps and ranks may
 be summarized across instances; absolute costs from different instances must not
 be pooled into one mean.
 
-The fixed-iteration runner is retained only for complementary or archival runs:
+The fixed-iteration runner is retained as a complementary analysis at `20,000`
+iterations. It must be reported separately from the time-budgeted main results:
 
 ```powershell
 .\experiments\paper\run_exp3_quality_all.ps1

@@ -1,5 +1,6 @@
 ﻿param(
-    [int]$Iterations = 20000,
+    [int]$TimeLimitSeconds = 300,
+    [int]$MaxIterations = 100000000,
     [int]$Runs = 10,
     [int]$BaseSeed = 20450830,
     [string]$Datasets = "train/100_heterogeneous/marine_debris_100_heterogeneous_04.csv",
@@ -9,26 +10,30 @@
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $Repo
+. "$PSScriptRoot\clear_selected_param_overrides.ps1"
 
 $env:MAIN_DATA_FILE = "benchmark_marine_debris/datasets"
 $env:MAIN_DISTANCE_MATRIX_FILE = "benchmark_marine_debris/distance"
 $env:MAIN_ALGORITHMS = "ALNS-Q"
 $env:MAIN_NUM_RUNS = "$Runs"
-$env:MAIN_ITERATIONS = "$Iterations"
-Remove-Item Env:MAIN_TIME_LIMIT_SECONDS -ErrorAction SilentlyContinue
+$env:MAIN_ITERATIONS = "$MaxIterations"
+$env:MAIN_TIME_LIMIT_SECONDS = "$TimeLimitSeconds"
 Remove-Item Env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS -ErrorAction SilentlyContinue
 $env:MAIN_BASE_SEED = "$BaseSeed"
 $env:MAIN_DATASETS = $Datasets
 
+$Selected = python scripts/print_selected_params.py | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 $Base = @{
-    Alpha = "0.10"
-    Gamma = "0.40"
-    Tau = "1.20"
-    TauMin = "0.50"
-    TauDecay = "0.9995"
-    Stag = "800,4000"
-    NeighborRatio = "0.30"
-    NeighborProbe = "0.08"
+    Alpha = $Selected.alns_q.alpha
+    Gamma = $Selected.alns_q.gamma
+    Tau = $Selected.alns_q.tau
+    TauMin = $Selected.alns_q.tau_min
+    TauDecay = $Selected.alns_q.tau_decay
+    Stag = $Selected.alns_q.stagnation_bins
+    NeighborRatio = $Selected.alns_q.neighbor_enable_ratio
+    NeighborProbe = $Selected.alns_q.neighbor_early_probe_prob
 }
 
 function New-Cfg {
@@ -53,8 +58,8 @@ $Configs = @(
     (New-Cfg "reference"),
     (New-Cfg "neighbor_early" @{ NeighborRatio = "0.15"; NeighborProbe = "0.12" }),
     (New-Cfg "neighbor_late" @{ NeighborRatio = "0.45"; NeighborProbe = "0.05" }),
-    (New-Cfg "stag_600_3000" @{ Stag = "600,3000" }),
-    (New-Cfg "neighbor_early_stag_600_3000" @{ NeighborRatio = "0.15"; NeighborProbe = "0.12"; Stag = "600,3000" }),
+    (New-Cfg "stag_400_2000" @{ Stag = "400,2000" }),
+    (New-Cfg "stag_1000_5000" @{ Stag = "1000,5000" }),
     (New-Cfg "neighbor_early_alpha_005" @{ NeighborRatio = "0.15"; NeighborProbe = "0.12"; Alpha = "0.05" }),
     (New-Cfg "neighbor_early_gamma_020" @{ NeighborRatio = "0.15"; NeighborProbe = "0.12"; Gamma = "0.20" })
 )
@@ -62,6 +67,7 @@ $Configs = @(
 Write-Host "Experiment 1 confirmation"
 Write-Host "  total configs: $($Configs.Count)"
 Write-Host "  datasets: $Datasets"
+Write-Host "  runs/value: $Runs | time limit: ${TimeLimitSeconds}s"
 
 foreach ($Cfg in $Configs) {
     if ($DryRun) {
@@ -82,6 +88,7 @@ foreach ($Cfg in $Configs) {
     Write-Host "=== Experiment 1 confirmation: $($Cfg.Tag) ==="
     Write-Host "alpha=$($Cfg.Alpha) gamma=$($Cfg.Gamma) tau=$($Cfg.Tau) decay=$($Cfg.TauDecay) stag=$($Cfg.Stag) neighbor=$($Cfg.NeighborRatio)/$($Cfg.NeighborProbe)"
     python -u main.py
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 

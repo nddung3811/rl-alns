@@ -17,6 +17,7 @@ from typing import Any, Sequence
 import numpy as np
 
 from src.operators.destroy import build_relatedness_matrix
+from src.utils.fitness import reset_route_caches
 
 
 class BaseALNS(ABC):
@@ -24,6 +25,7 @@ class BaseALNS(ABC):
 
     def __init__(self, dataset: Any, elite_size: int) -> None:
         self.dataset = dataset
+        reset_route_caches(dataset)
         self.relatedness_matrix = build_relatedness_matrix(dataset)
         self.neighbor_graph = np.full((dataset.n_points, dataset.n_points), float("inf"))
         self.elite_size = elite_size

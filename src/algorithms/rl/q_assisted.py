@@ -26,17 +26,17 @@ ROUTE_DESTROY_NAMES = {"route_removal", "weak_route_removal"}
 @dataclass(frozen=True)
 class QAssistedConfig:
     warmup_fraction: float = 0.10
-    alpha: float = float(os.environ.get("MAIN_ALNS_Q_ALPHA", "0.10"))
-    gamma: float = float(os.environ.get("MAIN_ALNS_Q_GAMMA", "0.40"))
-    softmax_tau: float = float(os.environ.get("MAIN_ALNS_Q_TAU", "1.2"))
-    softmax_tau_min: float = float(os.environ.get("MAIN_ALNS_Q_TAU_MIN", "0.5"))
-    softmax_tau_decay: float = float(os.environ.get("MAIN_ALNS_Q_TAU_DECAY", "0.9995"))
+    alpha: float = float(config.ALNS_Q_SELECTOR_CONFIG["alpha"])
+    gamma: float = float(config.ALNS_Q_SELECTOR_CONFIG["gamma"])
+    softmax_tau: float = float(config.ALNS_Q_SELECTOR_CONFIG["tau"])
+    softmax_tau_min: float = float(config.ALNS_Q_SELECTOR_CONFIG["tau_min"])
+    softmax_tau_decay: float = float(config.ALNS_Q_SELECTOR_CONFIG["tau_decay"])
     q_init: float = 0.0
     q_noise: float = 1e-3
-    initial_temperature: float = 1000.0
-    cooling_rate: float = 0.9990
-    restart_temperature_floor: float = 100.0
-    elite_size: int = 5
+    initial_temperature: float = float(config.ALNS_Q_CONFIG["initial_temperature"])
+    cooling_rate: float = float(config.ALNS_Q_CONFIG["cooling_rate"])
+    restart_temperature_floor: float = float(config.ALNS_Q_CONFIG["restart_temperature_floor"])
+    elite_size: int = int(config.ALNS_Q_CONFIG["elite_size"])
 
 
 class QLearningActionSelector:
