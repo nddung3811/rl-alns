@@ -102,7 +102,8 @@ Bao cao danh gia ba chinh sach lua chon toan tu trong cung mot khung ALNS:
 - `ALNS-Q`: lua chon co ho tro Q-learning theo trang thai.
 
 Tinh chinh tham so duoc tach thanh ba pha: tham so ALNS dung chung, he so
-`rho` cua `ALNS-Ada`, va tham so rieng cua `ALNS-Q`.
+`rho` cua `ALNS-Ada`, va tham so rieng cua `ALNS-Q`. Mac dinh, moi luot Exp1
+chay co dinh `20.000` vong lap de ket qua tuning khong phu thuoc toc do may.
 
 ```powershell
 .\experiments\paper\run_exp1_common_tuning.ps1

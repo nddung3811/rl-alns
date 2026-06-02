@@ -1,6 +1,5 @@
 ﻿param(
-    [int]$TimeLimitSeconds = 300,
-    [int]$MaxIterations = 100000000,
+    [int]$Iterations = 20000,
     [int]$Runs = 10,
     [int]$BaseSeed = 20450830,
     [string]$Datasets = "train/100_heterogeneous/marine_debris_100_heterogeneous_04.csv",
@@ -16,8 +15,9 @@ $env:MAIN_DATA_FILE = "benchmark_marine_debris/datasets"
 $env:MAIN_DISTANCE_MATRIX_FILE = "benchmark_marine_debris/distance"
 $env:MAIN_ALGORITHMS = "ALNS-Q"
 $env:MAIN_NUM_RUNS = "$Runs"
-$env:MAIN_ITERATIONS = "$MaxIterations"
-$env:MAIN_TIME_LIMIT_SECONDS = "$TimeLimitSeconds"
+$env:MAIN_ITERATIONS = "$Iterations"
+$env:MAIN_ALNS_Q_ITERATIONS = "$Iterations"
+Remove-Item Env:MAIN_TIME_LIMIT_SECONDS -ErrorAction SilentlyContinue
 Remove-Item Env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS -ErrorAction SilentlyContinue
 $env:MAIN_BASE_SEED = "$BaseSeed"
 $env:MAIN_DATASETS = $Datasets
@@ -67,7 +67,7 @@ $Configs = @(
 Write-Host "Experiment 1 confirmation"
 Write-Host "  total configs: $($Configs.Count)"
 Write-Host "  datasets: $Datasets"
-Write-Host "  runs/value: $Runs | time limit: ${TimeLimitSeconds}s"
+Write-Host "  runs/value: $Runs | iterations: $Iterations"
 
 foreach ($Cfg in $Configs) {
     if ($DryRun) {

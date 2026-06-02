@@ -32,6 +32,11 @@ parameters with the neutral random-selection policy. Exp1-B tunes only the
 adaptive reaction factor `rho`. Exp1-C tunes RL-specific parameters after the
 shared settings have been frozen.
 
+All Experiment-1 runners use a fixed budget of `20,000` search iterations per
+run by default. This keeps parameter screening independent from machine speed.
+Override the budget with `-Iterations` only for an explicitly separate
+calibration study.
+
 ```powershell
 .\experiments\paper\run_exp1_common_tuning.ps1
 .\experiments\paper\run_exp1_ada_rho_tuning.ps1

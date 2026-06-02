@@ -94,6 +94,20 @@ def test_exp1_confirmation_uses_independent_calibration_instance():
     assert "test/100_heterogeneous/marine_debris_100_heterogeneous_01.csv" not in content
 
 
+def test_exp1_uses_fixed_iteration_budget():
+    for script_name in (
+        "run_exp1_common_tuning.ps1",
+        "run_exp1_ada_rho_tuning.ps1",
+        "run_exp1_q_tuning.ps1",
+        "run_exp1_confirm.ps1",
+    ):
+        content = (PAPER_SCRIPTS / script_name).read_text(encoding="utf-8")
+        assert "[int]$Iterations = 20000" in content
+        assert "Remove-Item Env:MAIN_TIME_LIMIT_SECONDS" in content
+        assert "Remove-Item Env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS" in content
+        assert "TimeLimitSeconds" not in content
+
+
 def test_protocol_integrates_convergence_into_exp3():
     content = (PAPER_SCRIPTS / "README.md").read_text(encoding="utf-8")
 
