@@ -967,7 +967,13 @@ class QAssistedALNS(BaseALNS):
             )
         schedule_iterations = max(1, int(schedule_iterations))
         log_every = max(1, int(getattr(config, "PROGRESS_LOG_EVERY", 500)))
-        self._print_config_header(total_iters)
+        if os.getenv("MAIN_PRINT_ALNS_Q_CONFIG", "true").strip().lower() not in {
+            "0",
+            "false",
+            "no",
+            "off",
+        }:
+            self._print_config_header(total_iters)
 
         self.selector.reset()
         t0 = time.time()
@@ -987,6 +993,9 @@ class QAssistedALNS(BaseALNS):
         state = compute_state(0, solution.routes, solution.routes, self.dataset)
         temperature = cfg.initial_temperature
         history = []
+        last_history_row = None
+        operator_stats = {}
+        completed_iterations = 0
         action_freq = {i: 0 for i in range(self.n_actions)}
         soft_repair_steps = 0
         soft_anchor = None
@@ -1058,7 +1067,7 @@ class QAssistedALNS(BaseALNS):
                     q = max(4, min(6, q))
                 if destroy_op.__name__ == "feasibility_repair_removal":
                     q = max(2, min(5, q))
-                _, c_bin, p_bin = state_components(state)
+                s_bin, c_bin, p_bin = state_components(state)
                 no_drop_limit = int(config.ALNS_Q_CONFIG.get("no_drop_refine_steps", 1200))
                 soft_consolidate_prob = 0.10
                 if c_bin == 1 and p_bin == 0:
@@ -1335,7 +1344,7 @@ class QAssistedALNS(BaseALNS):
                 elif stagnation >= int(config.ALNS_Q_CONFIG.get("stagnation_bins", (800, 4000))[1]):
                     self.selector.increase_tau(1.01)
 
-                history.append({
+                last_history_row = {
                     "iteration": iteration,
                     "time_elapsed": time.time() - t0,
                     "state": state,
@@ -1400,7 +1409,42 @@ class QAssistedALNS(BaseALNS):
                     "topology_change_attempt_rate": phase_rates["topology_change_attempt_rate"],
                     "td_error": td_error,
                     "mode": sel.get("mode", "softmax"),
-                })
+                }
+                completed_iterations = iteration + 1
+                delta_cost = old_cost - candidate.cost if candidate_feasible else 0.0
+                best_delta = (
+                    prev_best_feasible_cost - best_feasible_cost
+                    if improved_best and math.isfinite(prev_best_feasible_cost)
+                    else 0.0
+                )
+                self._record_operator_event(
+                    operator_stats,
+                    action_name=action_name,
+                    destroy_name=destroy_op.__name__,
+                    repair_name=repair_op.__name__,
+                    phase=self._phase_bin(iteration, total_iters),
+                    mode=sel.get("mode", "softmax"),
+                    state=state,
+                    stagnation_state=s_bin,
+                    consolidation_state=c_bin,
+                    pressure_state=p_bin,
+                    accepted=accepted,
+                    candidate_feasible=candidate_feasible,
+                    improved_current=candidate_feasible and candidate.cost < old_cost,
+                    improved_best=improved_best,
+                    vessel_drop=vessel_drop,
+                    infeasible_bridge_accepted=infeasible_bridge_accepted,
+                    bridge_recovered=bridge_recovered,
+                    reward=reward,
+                    delta_cost=delta_cost,
+                    best_delta=best_delta,
+                )
+                self._append_sparse_history(
+                    history,
+                    last_history_row,
+                    improved_best=improved_best,
+                    force=(iteration == 0 or iteration == total_iters - 1),
+                )
                 recent_outcomes.append({
                     "accepted": bool(accepted),
                     "improved_best": bool(improved_best),
@@ -1453,9 +1497,10 @@ class QAssistedALNS(BaseALNS):
                 break
 
         exec_time = time.time() - t0
+        self._ensure_final_history(history, last_history_row)
         run_metadata = {
             "time_limit_seconds": time_limit_seconds,
-            "completed_iterations": len(history),
+            "completed_iterations": completed_iterations,
             "stopping_reason": stopping_reason,
         }
         if best_feasible_solution is None:
@@ -1467,6 +1512,7 @@ class QAssistedALNS(BaseALNS):
                 "final_routes": [],
                 "execution_time": exec_time,
                 "cost_history": history,
+                "operator_stats": self._operator_stats_rows(operator_stats),
                 "action_frequency": action_freq,
                 **run_metadata,
             }
@@ -1478,6 +1524,7 @@ class QAssistedALNS(BaseALNS):
             "final_routes": best_feasible_solution.routes,
             "execution_time": exec_time,
             "cost_history": history,
+            "operator_stats": self._operator_stats_rows(operator_stats),
             "action_frequency": action_freq,
             **run_metadata,
         }

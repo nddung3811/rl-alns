@@ -58,6 +58,10 @@ $env:MAIN_RESULTS_ROOT = "results/paper_experiments/exp3_quality/sequential/$Slu
 $env:MAIN_ALGORITHMS = $Algorithm
 $env:MAIN_NUM_RUNS = "$Runs"
 $env:MAIN_ITERATIONS = "$Iterations"
+$env:MAIN_WRITE_HISTORY = "true"
+$env:MAIN_WRITE_OPERATOR_STATS = "true"
+$env:MAIN_PROGRESS_LOG_EVERY = "$Iterations"
+$env:MAIN_PRINT_ALNS_Q_CONFIG = "false"
 Remove-Item Env:MAIN_TIME_LIMIT_SECONDS -ErrorAction SilentlyContinue
 Remove-Item Env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS -ErrorAction SilentlyContinue
 $env:MAIN_BASE_SEED = "$BaseSeed"
@@ -67,6 +71,3 @@ Write-Host "=== Experiment 3 quality: algorithm=$Algorithm datasets=$($Datasets.
 $Datasets | ForEach-Object { Write-Host "  $_" }
 python -u main.py
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-
-

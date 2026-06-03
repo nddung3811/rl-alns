@@ -60,6 +60,164 @@ class BaseALNS(ABC):
             and time.time() - start_time >= time_limit_seconds
         )
 
+    @staticmethod
+    def _append_sparse_history(
+        history: list[dict[str, Any]],
+        row: dict[str, Any],
+        *,
+        improved_best: bool = False,
+        force: bool = False,
+    ) -> None:
+        """Keep only the first, final, and best-improving history rows."""
+        if force or improved_best or not history:
+            logged_row = dict(row)
+            if not history:
+                log_reason = "first"
+            elif improved_best:
+                log_reason = "best_change"
+            elif force:
+                log_reason = "final"
+            else:
+                log_reason = "snapshot"
+            logged_row["log_reason"] = log_reason
+            history.append(logged_row)
+
+    @staticmethod
+    def _ensure_final_history(history: list[dict[str, Any]], row: dict[str, Any] | None) -> None:
+        if row is None:
+            return
+        if not history or history[-1].get("iteration") != row.get("iteration"):
+            logged_row = dict(row)
+            logged_row["log_reason"] = "final"
+            history.append(logged_row)
+
+    @staticmethod
+    def _phase_bin(iteration: int, total_iterations: int) -> int:
+        if total_iterations <= 0:
+            return 0
+        return min(int(iteration / max(1, total_iterations) * 4), 3)
+
+    @staticmethod
+    def _operator_stats_key(
+        *,
+        action_name: str,
+        destroy_name: str,
+        repair_name: str,
+        phase: int,
+        mode: str,
+        state: Any = "",
+        stagnation_state: Any = "",
+        consolidation_state: Any = "",
+        pressure_state: Any = "",
+    ) -> tuple[Any, ...]:
+        return (
+            action_name,
+            destroy_name,
+            repair_name,
+            phase,
+            mode,
+            state,
+            stagnation_state,
+            consolidation_state,
+            pressure_state,
+        )
+
+    @staticmethod
+    def _record_operator_event(
+        stats: dict[tuple[Any, ...], dict[str, Any]],
+        *,
+        action_name: str,
+        destroy_name: str,
+        repair_name: str,
+        phase: int,
+        mode: str,
+        state: Any = "",
+        stagnation_state: Any = "",
+        consolidation_state: Any = "",
+        pressure_state: Any = "",
+        accepted: bool = False,
+        candidate_feasible: bool = False,
+        improved_current: bool = False,
+        improved_best: bool = False,
+        vessel_drop: bool = False,
+        infeasible_bridge_accepted: bool = False,
+        bridge_recovered: bool = False,
+        reward: float = 0.0,
+        delta_cost: float = 0.0,
+        best_delta: float = 0.0,
+    ) -> None:
+        key = BaseALNS._operator_stats_key(
+            action_name=action_name,
+            destroy_name=destroy_name,
+            repair_name=repair_name,
+            phase=phase,
+            mode=mode,
+            state=state,
+            stagnation_state=stagnation_state,
+            consolidation_state=consolidation_state,
+            pressure_state=pressure_state,
+        )
+        row = stats.setdefault(
+            key,
+            {
+                "action_name": action_name,
+                "destroy": destroy_name,
+                "repair": repair_name,
+                "phase": phase,
+                "mode": mode,
+                "state": state,
+                "stagnation_state": stagnation_state,
+                "consolidation_state": consolidation_state,
+                "pressure_state": pressure_state,
+                "selected_count": 0,
+                "accepted_count": 0,
+                "candidate_feasible_count": 0,
+                "current_improve_count": 0,
+                "best_improve_count": 0,
+                "vessel_drop_count": 0,
+                "bridge_accepted_count": 0,
+                "bridge_recovered_count": 0,
+                "reward_sum": 0.0,
+                "delta_cost_sum": 0.0,
+                "best_delta_sum": 0.0,
+            },
+        )
+        row["selected_count"] += 1
+        row["accepted_count"] += int(bool(accepted))
+        row["candidate_feasible_count"] += int(bool(candidate_feasible))
+        row["current_improve_count"] += int(bool(improved_current))
+        row["best_improve_count"] += int(bool(improved_best))
+        row["vessel_drop_count"] += int(bool(vessel_drop))
+        row["bridge_accepted_count"] += int(bool(infeasible_bridge_accepted))
+        row["bridge_recovered_count"] += int(bool(bridge_recovered))
+        row["reward_sum"] += float(reward)
+        row["delta_cost_sum"] += float(delta_cost)
+        row["best_delta_sum"] += float(best_delta)
+
+    @staticmethod
+    def _operator_stats_rows(stats: dict[tuple[Any, ...], dict[str, Any]]) -> list[dict[str, Any]]:
+        rows = []
+        for row in stats.values():
+            selected = max(1, int(row["selected_count"]))
+            exported = dict(row)
+            exported["accepted_rate"] = row["accepted_count"] / selected
+            exported["candidate_feasible_rate"] = row["candidate_feasible_count"] / selected
+            exported["current_improve_rate"] = row["current_improve_count"] / selected
+            exported["best_improve_rate"] = row["best_improve_count"] / selected
+            exported["mean_reward"] = row["reward_sum"] / selected
+            exported["mean_delta_cost"] = row["delta_cost_sum"] / selected
+            exported["mean_best_delta"] = row["best_delta_sum"] / selected
+            rows.append(exported)
+        return sorted(
+            rows,
+            key=lambda row: (
+                str(row["phase"]),
+                str(row["state"]),
+                str(row["mode"]),
+                str(row["action_name"]),
+            ),
+        )
+
     def _solution_signature(self, solution: Any) -> tuple:
         normalized = [tuple(route) for route in solution.routes if route]
         normalized.sort()

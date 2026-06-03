@@ -108,8 +108,20 @@ def test_exp1_uses_fixed_iteration_budget():
         assert "TimeLimitSeconds" not in content
 
 
-def test_protocol_integrates_convergence_into_exp3():
+def test_protocol_logs_sparse_exp3_convergence_by_default():
     content = (PAPER_SCRIPTS / "README.md").read_text(encoding="utf-8")
+    runner = (PAPER_SCRIPTS / "run_exp3_time_budget_all.ps1").read_text(encoding="utf-8")
 
     assert "run_exp2_convergence" not in content
-    assert "convergence histories" in content
+    assert "convergence traces" in content
+    assert "first iteration" in content
+    assert "operator_stats.csv" in content
+    assert '$env:MAIN_WRITE_HISTORY = "true"' in runner
+    assert '$env:MAIN_WRITE_OPERATOR_STATS = "true"' in runner
+
+
+def test_exp4_operator_summary_uses_aggregate_operator_stats():
+    content = (REPO_ROOT / "scripts" / "summarize_exp4_operator_behavior.py").read_text(encoding="utf-8")
+
+    assert "operator_stats.csv" in content
+    assert "cost_history.csv" not in content

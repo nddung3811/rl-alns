@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import argparse
 from pathlib import Path
@@ -8,54 +8,65 @@ import numpy as np
 import pandas as pd
 
 
-EXP3_ROOT = Path("results/paper_experiments/exp3_quality")
+EXP3_ROOT = Path("results/paper_experiments/exp3_time_budget")
+LEGACY_EXP3_ROOT = Path("results/paper_experiments/exp3_quality")
 OUT = Path("results/paper_experiments/exp4_operator_behavior")
+RL_SLUGS = ("alns_q", "rl_online_learning")
 ACTION_LABELS = {
-    "load_balanced": "Cân bằng tải",
-    "route": "Tuyến yếu",
-    "bad_edge": "Cạnh chi phí cao",
-    "shaw": "Liên quan Shaw",
-    "neighbor_graph": "Đồ thị láng giềng",
-    "tw_conflict": "Xung đột thời gian",
-    "boundary": "Biên không gian",
-    "random": "Ngẫu nhiên",
-    "feas_repair": "Sửa khả thi",
+    "load_balanced": "Can bang tai",
+    "route": "Tuyen yeu",
+    "bad_edge": "Canh chi phi cao",
+    "shaw": "Lien quan Shaw",
+    "neighbor_graph": "Do thi lang gieng",
+    "tw_conflict": "Xung dot thoi gian",
+    "boundary": "Bien khong gian",
+    "random": "Ngau nhien",
+    "feas_repair": "Sua kha thi",
 }
 PHASE_LABELS = {
-    0: "0--25%",
-    1: "25--50%",
-    2: "50--75%",
-    3: "75--100%",
+    0: "0-25%",
+    1: "25-50%",
+    2: "50-75%",
+    3: "75-100%",
 }
 REQUIRED_COLUMNS = {
-    "iteration",
+    "action_name",
+    "phase",
+    "mode",
+    "selected_count",
+    "accepted_count",
+    "candidate_feasible_count",
+    "best_improve_count",
+    "vessel_drop_count",
+    "bridge_accepted_count",
+    "bridge_recovered_count",
+    "reward_sum",
+    "best_delta_sum",
+}
+OPTIONAL_COLUMNS = {
     "state",
-    "stagnation",
+    "stagnation_state",
     "consolidation_state",
     "pressure_state",
-    "action_name",
-    "reward",
-    "accepted",
-    "candidate_feasible",
-    "improved_best",
-    "best_delta",
-    "vessel_drop",
-    "infeasible_bridge_accepted",
-    "bridge_recovered",
-    "mode",
+    "current_improve_count",
+    "delta_cost_sum",
 }
-RL_SLUGS = ("alns_q", "rl_online_learning")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Summarize Experiment-3 RL operator logs for Experiment 4."
+        description="Summarize RL operator-selection statistics for Experiment 4."
     )
     parser.add_argument(
-        "--max-histories",
+        "--root",
+        default=str(EXP3_ROOT),
+        help="Experiment root containing per-run operator_stats.csv files.",
+    )
+    parser.add_argument(
+        "--max-files",
         type=int,
         default=0,
-        help="Process at most this many histories. Use only for smoke testing.",
+        help="Process at most this many operator-stat files. Use only for smoke testing.",
     )
     parser.add_argument(
         "--output-dir",
@@ -65,36 +76,62 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _latest_rl_run_roots() -> list[Path]:
+def _latest_run_roots(root: Path) -> list[Path]:
     sequential_roots = []
     for slug in RL_SLUGS:
-        sequential_roots.extend((EXP3_ROOT / "sequential" / slug).glob("run_*"))
+        sequential_roots.extend((root / "sequential" / slug).glob("run_*"))
     sequential_roots = sorted(sequential_roots, key=lambda path: path.name)
     if sequential_roots:
         return [sequential_roots[-1]]
 
-    latest = []
-    for chunk in sorted(EXP3_ROOT.glob("chunk_*_of_*")):
+    direct_roots = []
+    for slug in RL_SLUGS:
+        direct_roots.extend((root / slug).glob("run_*"))
+    direct_roots = sorted(direct_roots, key=lambda path: path.name)
+    if direct_roots:
+        return [direct_roots[-1]]
+
+    root_runs = sorted(root.glob("run_*"), key=lambda path: path.name)
+    if root_runs:
+        return [root_runs[-1]]
+
+    chunk_roots = []
+    for chunk in sorted(root.glob("chunk_*_of_*")):
         roots = []
         for slug in RL_SLUGS:
             roots.extend((chunk / slug).glob("run_*"))
         roots = sorted(roots, key=lambda path: path.name)
         if roots:
-            latest.append(roots[-1])
-    return latest
+            chunk_roots.append(roots[-1])
+    return chunk_roots
 
 
-def _histories() -> list[Path]:
+def _stat_files(root: Path) -> list[Path]:
     paths = []
-    for root in _latest_rl_run_roots():
-        for slug in RL_SLUGS:
-            for path in root.glob(f"{slug}/per_run/**/cost_history.csv"):
-                paths.append(path)
-    return sorted(paths)
+    for run_root in _latest_run_roots(root):
+        paths.extend(run_root.glob("**/operator_stats.csv"))
+    if paths:
+        return sorted(paths)
+    return sorted(root.glob("**/operator_stats.csv"))
 
 
-def _truthy(series: pd.Series) -> pd.Series:
-    return series.astype(str).str.lower().isin(("true", "1", "yes"))
+def _load_stats(paths: list[Path]) -> pd.DataFrame:
+    frames = []
+    columns = REQUIRED_COLUMNS | OPTIONAL_COLUMNS
+    for path in paths:
+        frame = pd.read_csv(path, usecols=lambda name: name in columns, low_memory=False)
+        missing = REQUIRED_COLUMNS - set(frame.columns)
+        if missing:
+            raise RuntimeError(f"Missing columns in {path}: {sorted(missing)}")
+        frame["source_file"] = path.as_posix()
+        frames.append(frame)
+    if not frames:
+        return pd.DataFrame()
+    frame = pd.concat(frames, ignore_index=True)
+    for column in REQUIRED_COLUMNS | OPTIONAL_COLUMNS:
+        if column not in frame.columns:
+            frame[column] = 0
+    return frame
 
 
 def _numeric(frame: pd.DataFrame, name: str) -> pd.Series:
@@ -105,76 +142,65 @@ def _action_group(name: str) -> str:
     return str(name).split("+", 1)[0]
 
 
-def _state_label(row: pd.Series) -> str:
+def _state_label(frame: pd.DataFrame) -> pd.Series:
     return (
-        f"s{int(row['stagnation_state'])}"
-        f"-c{int(row['consolidation_state'])}"
-        f"-p{int(row['pressure_state'])}"
+        "s" + _numeric(frame, "stagnation_state").astype(int).astype(str)
+        + "-c" + _numeric(frame, "consolidation_state").astype(int).astype(str)
+        + "-p" + _numeric(frame, "pressure_state").astype(int).astype(str)
     )
 
 
-def _summarize_history(path: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    frame = pd.read_csv(path, usecols=lambda name: name in REQUIRED_COLUMNS, low_memory=False)
-    missing = REQUIRED_COLUMNS - set(frame.columns)
-    if missing:
-        raise RuntimeError(f"Missing columns in {path}: {sorted(missing)}")
-    if frame.empty:
-        return (pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame())
-
+def _prepare(frame: pd.DataFrame) -> pd.DataFrame:
+    frame = frame.copy()
     frame["action_group"] = frame["action_name"].map(_action_group)
-    frame["accepted_int"] = _truthy(frame["accepted"]).astype(int)
-    frame["candidate_feasible_int"] = _truthy(frame["candidate_feasible"]).astype(int)
-    frame["improved_best_int"] = _truthy(frame["improved_best"]).astype(int)
-    frame["vessel_drop_int"] = _truthy(frame["vessel_drop"]).astype(int)
-    frame["bridge_accepted_int"] = _truthy(frame["infeasible_bridge_accepted"]).astype(int)
-    frame["bridge_recovered_int"] = _truthy(frame["bridge_recovered"]).astype(int)
-    frame["reward_value"] = _numeric(frame, "reward")
-    frame["best_delta_value"] = _numeric(frame, "best_delta")
-    frame["stagnation_state"] = (_numeric(frame, "state").astype(int) // 9).astype(int)
-    frame["consolidation_state"] = _numeric(frame, "consolidation_state").astype(int)
-    frame["pressure_state"] = _numeric(frame, "pressure_state").astype(int)
-    frame["state_label"] = frame.apply(_state_label, axis=1)
-    iteration = _numeric(frame, "iteration")
-    denominator = max(float(iteration.max()) + 1.0, 1.0)
-    frame["phase"] = np.minimum((iteration / denominator * 4).astype(int), 3)
+    frame["phase"] = _numeric(frame, "phase").astype(int).clip(0, 3)
+    frame["state_label"] = _state_label(frame)
+    numeric_columns = [
+        "selected_count",
+        "accepted_count",
+        "candidate_feasible_count",
+        "current_improve_count",
+        "best_improve_count",
+        "vessel_drop_count",
+        "bridge_accepted_count",
+        "bridge_recovered_count",
+        "reward_sum",
+        "delta_cost_sum",
+        "best_delta_sum",
+    ]
+    for column in numeric_columns:
+        frame[column] = _numeric(frame, column)
+    return frame
 
+
+def _combine(frame: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
     metrics = {
-        "attempts": ("action_name", "size"),
-        "accepted": ("accepted_int", "sum"),
-        "candidate_feasible": ("candidate_feasible_int", "sum"),
-        "improved_best": ("improved_best_int", "sum"),
-        "vessel_drop": ("vessel_drop_int", "sum"),
-        "bridge_accepted": ("bridge_accepted_int", "sum"),
-        "bridge_recovered": ("bridge_recovered_int", "sum"),
-        "reward_sum": ("reward_value", "sum"),
-        "best_delta_sum": ("best_delta_value", "sum"),
+        "attempts": ("selected_count", "sum"),
+        "accepted": ("accepted_count", "sum"),
+        "candidate_feasible": ("candidate_feasible_count", "sum"),
+        "current_improved": ("current_improve_count", "sum"),
+        "improved_best": ("best_improve_count", "sum"),
+        "vessel_drop": ("vessel_drop_count", "sum"),
+        "bridge_accepted": ("bridge_accepted_count", "sum"),
+        "bridge_recovered": ("bridge_recovered_count", "sum"),
+        "reward_sum": ("reward_sum", "sum"),
+        "delta_cost_sum": ("delta_cost_sum", "sum"),
+        "best_delta_sum": ("best_delta_sum", "sum"),
     }
-    action = frame.groupby("action_group", as_index=False).agg(**metrics)
-    state = frame.groupby(["state_label", "action_group"], as_index=False).agg(**metrics)
-    phase = frame.groupby(["phase", "action_group"], as_index=False).agg(**metrics)
-    mode = frame.groupby("mode", as_index=False).agg(**metrics)
-    return action, state, phase, mode
+    grouped = frame.groupby(keys, as_index=False).agg(**metrics)
+    attempts = grouped["attempts"].clip(lower=1)
+    grouped["accepted_rate"] = grouped["accepted"] / attempts
+    grouped["feasible_rate"] = grouped["candidate_feasible"] / attempts
+    grouped["current_improve_rate"] = grouped["current_improved"] / attempts
+    grouped["best_improve_rate"] = grouped["improved_best"] / attempts
+    grouped["mean_reward"] = grouped["reward_sum"] / attempts
+    grouped["mean_delta_cost"] = grouped["delta_cost_sum"] / attempts
+    grouped["mean_best_delta"] = grouped["best_delta_sum"] / attempts
+    grouped["bridge_recovery_rate"] = grouped["bridge_recovered"] / grouped["bridge_accepted"].clip(lower=1)
+    return grouped
 
 
-def _combine(frames: list[pd.DataFrame], keys: list[str]) -> pd.DataFrame:
-    frames = [frame for frame in frames if not frame.empty]
-    if not frames:
-        return pd.DataFrame()
-    combined = pd.concat(frames, ignore_index=True)
-    metric_columns = [column for column in combined.columns if column not in keys]
-    combined = combined.groupby(keys, as_index=False)[metric_columns].sum()
-    combined["accepted_rate"] = combined["accepted"] / combined["attempts"]
-    combined["feasible_rate"] = combined["candidate_feasible"] / combined["attempts"]
-    combined["best_improve_rate"] = combined["improved_best"] / combined["attempts"]
-    combined["mean_reward"] = combined["reward_sum"] / combined["attempts"]
-    combined["mean_best_delta"] = combined["best_delta_sum"] / combined["attempts"]
-    combined["bridge_recovery_rate"] = (
-        combined["bridge_recovered"] / combined["bridge_accepted"].clip(lower=1)
-    )
-    return combined
-
-
-def _plot_state_heatmap(state: pd.DataFrame) -> None:
+def _plot_state_heatmap(state: pd.DataFrame, output_dir: Path) -> None:
     pivot = state.pivot(index="state_label", columns="action_group", values="attempts").fillna(0)
     pivot = pivot.sort_index()
     pivot = pivot.div(pivot.sum(axis=1).replace(0, np.nan), axis=0).fillna(0) * 100
@@ -187,17 +213,17 @@ def _plot_state_heatmap(state: pd.DataFrame) -> None:
         ha="right",
     )
     axis.set_yticks(np.arange(len(pivot.index)), pivot.index)
-    axis.set_xlabel("Nhóm toán tử phá hủy")
-    axis.set_ylabel("Trạng thái (đình trệ--gọn tuyến--áp lực)")
-    axis.set_title("Tỷ lệ lựa chọn nhóm toán tử theo trạng thái tìm kiếm")
+    axis.set_xlabel("Nhom toan tu pha huy")
+    axis.set_ylabel("Trang thai (dinh tre-gon tuyen-ap luc)")
+    axis.set_title("Ty le lua chon nhom toan tu theo trang thai tim kiem")
     colorbar = figure.colorbar(image, ax=axis)
-    colorbar.set_label("Tỷ lệ lựa chọn trong trạng thái (%)")
+    colorbar.set_label("Ty le lua chon trong trang thai (%)")
     figure.tight_layout()
-    figure.savefig(OUT / "exp4_operator_state_heatmap.png", dpi=180, bbox_inches="tight")
+    figure.savefig(output_dir / "exp4_operator_state_heatmap.png", dpi=180, bbox_inches="tight")
     plt.close(figure)
 
 
-def _plot_phase_distribution(phase: pd.DataFrame) -> None:
+def _plot_phase_distribution(phase: pd.DataFrame, output_dir: Path) -> None:
     pivot = phase.pivot(index="phase", columns="action_group", values="attempts").fillna(0)
     pivot = pivot.reindex([0, 1, 2, 3], fill_value=0)
     pivot = pivot.div(pivot.sum(axis=1).replace(0, np.nan), axis=0).fillna(0) * 100
@@ -213,17 +239,17 @@ def _plot_phase_distribution(phase: pd.DataFrame) -> None:
         )
         bottom += values
     axis.set_xticks(np.arange(len(pivot)), [PHASE_LABELS[index] for index in pivot.index])
-    axis.set_xlabel("Giai đoạn tìm kiếm")
-    axis.set_ylabel("Tỷ lệ lựa chọn (%)")
-    axis.set_title("Phân bố nhóm toán tử theo tiến độ tìm kiếm")
+    axis.set_xlabel("Giai doan tim kiem")
+    axis.set_ylabel("Ty le lua chon (%)")
+    axis.set_title("Phan bo nhom toan tu theo tien do tim kiem")
     axis.legend(loc="center left", bbox_to_anchor=(1.01, 0.5))
     axis.grid(axis="y", alpha=0.20)
     figure.tight_layout()
-    figure.savefig(OUT / "exp4_operator_phase_distribution.png", dpi=180, bbox_inches="tight")
+    figure.savefig(output_dir / "exp4_operator_phase_distribution.png", dpi=180, bbox_inches="tight")
     plt.close(figure)
 
 
-def _plot_action_effectiveness(action: pd.DataFrame) -> None:
+def _plot_action_effectiveness(action: pd.DataFrame, output_dir: Path) -> None:
     selected = action.sort_values("best_improve_rate", ascending=True)
     figure, axis = plt.subplots(figsize=(9.2, 5.4))
     positions = np.arange(len(selected))
@@ -242,46 +268,36 @@ def _plot_action_effectiveness(action: pd.DataFrame) -> None:
         positions,
         [ACTION_LABELS.get(name, name) for name in selected["action_group"]],
     )
-    axis.set_xlabel("Tỷ lệ tạo nghiệm khả thi tốt nhất mới (%)")
-    axis.set_title("Hiệu quả của các nhóm toán tử")
+    axis.set_xlabel("Ty le tao nghiem kha thi tot nhat moi (%)")
+    axis.set_title("Hieu qua cua cac nhom toan tu")
     axis.grid(axis="x", alpha=0.22)
     figure.tight_layout()
-    figure.savefig(OUT / "exp4_operator_effectiveness.png", dpi=180, bbox_inches="tight")
+    figure.savefig(output_dir / "exp4_operator_effectiveness.png", dpi=180, bbox_inches="tight")
     plt.close(figure)
 
 
 def main() -> None:
-    global OUT
     args = parse_args()
-    OUT = Path(args.output_dir)
-    histories = _histories()
-    if args.max_histories > 0:
-        histories = histories[: args.max_histories]
-    if not histories:
-        raise SystemExit(f"No RL cost histories found below {EXP3_ROOT}")
+    root = Path(args.root)
+    output_dir = Path(args.output_dir)
+    paths = _stat_files(root)
+    if not paths and root == EXP3_ROOT:
+        paths = _stat_files(LEGACY_EXP3_ROOT)
+    if args.max_files > 0:
+        paths = paths[: args.max_files]
+    if not paths:
+        raise SystemExit(f"No RL operator_stats.csv files found below {root}")
 
-    action_parts = []
-    state_parts = []
-    phase_parts = []
-    mode_parts = []
-    for index, path in enumerate(histories, start=1):
-        action, state, phase, mode = _summarize_history(path)
-        action_parts.append(action)
-        state_parts.append(state)
-        phase_parts.append(phase)
-        mode_parts.append(mode)
-        if index % 25 == 0 or index == len(histories):
-            print(f"Processed {index}/{len(histories)} histories")
-
-    OUT.mkdir(parents=True, exist_ok=True)
-    action = _combine(action_parts, ["action_group"])
-    state = _combine(state_parts, ["state_label", "action_group"])
-    phase = _combine(phase_parts, ["phase", "action_group"])
-    mode = _combine(mode_parts, ["mode"])
+    frame = _prepare(_load_stats(paths))
+    output_dir.mkdir(parents=True, exist_ok=True)
+    action = _combine(frame, ["action_group"])
+    state = _combine(frame, ["state_label", "action_group"])
+    phase = _combine(frame, ["phase", "action_group"])
+    mode = _combine(frame, ["mode"])
     bridge = pd.DataFrame(
         [
             {
-                "histories": len(histories),
+                "files": len(paths),
                 "attempts": int(action["attempts"].sum()),
                 "bridge_accepted": int(action["bridge_accepted"].sum()),
                 "bridge_recovered": int(action["bridge_recovered"].sum()),
@@ -289,22 +305,22 @@ def main() -> None:
                     float(action["bridge_recovered"].sum())
                     / max(1, int(action["bridge_accepted"].sum()))
                 ),
-                "includes_200_node_histories": True,
+                "full_counts": True,
             }
         ]
     )
-    action.to_csv(OUT / "operator_summary.csv", index=False)
-    state.to_csv(OUT / "operator_by_state.csv", index=False)
-    phase.to_csv(OUT / "operator_by_phase.csv", index=False)
-    mode.to_csv(OUT / "selection_mode_summary.csv", index=False)
-    bridge.to_csv(OUT / "bridge_summary.csv", index=False)
-    pd.DataFrame({"history_file": [path.as_posix() for path in histories]}).to_csv(
-        OUT / "selected_histories.csv", index=False
+    action.to_csv(output_dir / "operator_summary.csv", index=False)
+    state.to_csv(output_dir / "operator_by_state.csv", index=False)
+    phase.to_csv(output_dir / "operator_by_phase.csv", index=False)
+    mode.to_csv(output_dir / "selection_mode_summary.csv", index=False)
+    bridge.to_csv(output_dir / "bridge_summary.csv", index=False)
+    pd.DataFrame({"file": [path.as_posix() for path in paths]}).to_csv(
+        output_dir / "selected_operator_stats.csv", index=False
     )
-    _plot_state_heatmap(state)
-    _plot_phase_distribution(phase)
-    _plot_action_effectiveness(action)
-    print(f"Wrote Experiment-4 operator behavior summary: {OUT}")
+    _plot_state_heatmap(state, output_dir)
+    _plot_phase_distribution(phase, output_dir)
+    _plot_action_effectiveness(action, output_dir)
+    print(f"Wrote Experiment-4 operator behavior summary: {output_dir}")
     print(bridge.to_string(index=False))
 
 

@@ -35,7 +35,9 @@ shared settings have been frozen.
 All Experiment-1 runners use a fixed budget of `20,000` search iterations per
 run by default. This keeps parameter screening independent from machine speed.
 Override the budget with `-Iterations` only for an explicitly separate
-calibration study.
+calibration study. Experiment-1 histories are sparse: they record only the first
+iteration, final iteration, and iterations where the best feasible cost changes.
+PowerShell progress output is reduced to the final iteration by default.
 
 ```powershell
 .\experiments\paper\run_exp1_common_tuning.ps1
@@ -69,10 +71,10 @@ train/100_heterogeneous/marine_debris_100_heterogeneous_04.csv
 Select the final setting using feasibility and normalized per-instance gaps. Do
 not rank configurations by averaging absolute costs across different instances.
 
-## Experiment 3: Time-Budgeted Solution Quality and Convergence
+## Experiment 3: Time-Budgeted Solution Quality
 
-Experiment 3 is the main evaluation. It includes both final solution quality and
-convergence histories, so a separate convergence experiment is not required.
+Experiment 3 is the main evaluation of final solution quality under a common
+wall-clock budget.
 
 ```powershell
 .\experiments\paper\run_exp3_time_budget_all.ps1
@@ -82,8 +84,12 @@ The test set contains 36 instances: 6 sizes (`10`, `20`, `30`, `50`, `100`,
 and `200`), 3 families, and 2 instances per family-size pair. Each policy is
 executed with 10 independent seeds on each instance, yielding 1080 runs in
 total. The default wall-clock budget is `5N` seconds for an instance with
-`N` debris locations. Every run still writes its final solution and
-time-indexed convergence history.
+`N` debris locations. Experiment-3 runners write final-result rows, sparse
+convergence traces, and operator-selection statistics. Each
+convergence trace records only the first iteration, final iteration, and
+iterations where the best feasible cost changes. Operator behavior is analyzed
+from `operator_stats.csv`, which aggregates all iterations by action, state,
+phase, and selection mode.
 
 The runner processes one instance at a time. For that instance it evaluates
 `ALNS`, `ALNS-Ada`, and `ALNS-Q`, including all seeds, before moving to the next
@@ -131,11 +137,16 @@ Summarize the ablation results:
 python scripts\summarize_exp4_ablation.py
 ```
 
-The operator-state analysis reuses completed Experiment-3 `ALNS-Q` histories:
+The operator-state analysis reuses completed Experiment-3 `ALNS-Q`
+`operator_stats.csv` files:
 
 ```powershell
 python scripts\summarize_exp4_operator_behavior.py
 ```
+
+This analysis should not read sparse `cost_history.csv` files. It uses the
+aggregated operator statistics so the reported selection frequencies reflect
+all iterations without storing one trace row per iteration.
 
 ## Generic Summary
 

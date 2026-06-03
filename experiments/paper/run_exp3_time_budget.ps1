@@ -36,6 +36,10 @@ $env:MAIN_ALNS_ITERATIONS = "$MaxIterations"
 $env:MAIN_ALNS_ADA_ITERATIONS = "$MaxIterations"
 $env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS = "$SecondsPerDebris"
 Remove-Item Env:MAIN_TIME_LIMIT_SECONDS -ErrorAction SilentlyContinue
+$env:MAIN_WRITE_HISTORY = "true"
+$env:MAIN_WRITE_OPERATOR_STATS = "true"
+$env:MAIN_PROGRESS_LOG_EVERY = "$MaxIterations"
+$env:MAIN_PRINT_ALNS_Q_CONFIG = "false"
 $env:MAIN_BASE_SEED = "$BaseSeed"
 $env:MAIN_DATASETS = ($Datasets -join ",")
 
@@ -47,6 +51,3 @@ if ($DryRun) {
 }
 python -u main.py
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-
-

@@ -91,7 +91,12 @@ Moi lan chay tao thu muc moi trong `results/comparative_runs/`:
 
 - `all_runs.csv`
 - `comparison_summary.csv`
-- `cost_history.csv` theo tung dataset, thuat toan va run
+- `cost_history.csv` chi duoc ghi khi bat `MAIN_WRITE_HISTORY=true`; file nay
+  chi luu vong dau, vong cuoi va cac lan nghiem tot nhat thay doi. Console
+  progress trong PowerShell co the giam bang `MAIN_PROGRESS_LOG_EVERY`.
+- `operator_stats.csv` chi duoc ghi khi bat `MAIN_WRITE_OPERATOR_STATS=true`;
+  file nay cong don day du tat ca vong lap theo action/state/phase/mode, nen
+  dung de phan tich co che chon toan tu.
 
 ## 7. Protocol bao cao
 
@@ -112,10 +117,11 @@ chay co dinh `20.000` vong lap de ket qua tuning khong phu thuoc toc do may.
 .\experiments\paper\run_exp1_confirm.ps1
 ```
 
-Thuc nghiem chat luong va hoi tu chay tuan tu tren mot terminal. Voi moi bo du
-lieu, runner chay lan luot `ALNS`, `ALNS-Ada`, `ALNS-Q` va cac seed tuong ung
-truoc khi chuyen sang bo tiep theo. Ket qua duoc ghi sau tung run; neu job server
-bi ngat, chay lai cung lenh se tu dong bo qua cac run da hoan tat.
+Thuc nghiem chat luong chay tuan tu tren mot terminal. Voi moi bo du lieu,
+runner chay lan luot `ALNS`, `ALNS-Ada`, `ALNS-Q` va cac seed tuong ung truoc
+khi chuyen sang bo tiep theo. Ket qua cuoi va log hoi tu dang thua duoc ghi sau
+tung run; neu job server bi ngat, chay lai cung lenh se tu dong bo qua cac run
+da hoan tat.
 
 ```powershell
 .\experiments\paper\run_exp3_time_budget_all.ps1
@@ -130,6 +136,9 @@ python -u scripts/run_exp3_time_budget.py
 
 Chi phi tuyet doi chi duoc tong hop trong cung mot bo du lieu con. Khi tong hop
 nhieu bo, su dung do lech tuong doi va thu hang theo tung instance.
+Khong dung sparse `cost_history.csv` de ket luan tan suat chon toan tu. Phan
+tich hanh vi toan tu doc `operator_stats.csv`, trong do so lieu da duoc cong
+don tu day du cac vong lap cua tung run.
 
 ## 8. Ghi chu van hanh
 

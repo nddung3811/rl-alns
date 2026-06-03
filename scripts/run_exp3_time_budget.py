@@ -84,6 +84,10 @@ def configure_environment(args: argparse.Namespace) -> None:
     os.environ["MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS"] = str(args.seconds_per_debris)
     os.environ.pop("MAIN_TIME_LIMIT_SECONDS", None)
     os.environ["MAIN_BASE_SEED"] = str(args.base_seed)
+    os.environ.setdefault("MAIN_WRITE_HISTORY", "true")
+    os.environ.setdefault("MAIN_WRITE_OPERATOR_STATS", "true")
+    os.environ.setdefault("MAIN_PROGRESS_LOG_EVERY", str(args.max_iterations))
+    os.environ.setdefault("MAIN_PRINT_ALNS_Q_CONFIG", "false")
 
 
 def parse_args() -> argparse.Namespace:
@@ -130,7 +134,7 @@ def main() -> None:
         return
 
     configure_environment(args)
-    from main import solve_once, write_history, write_run_row
+    from main import solve_once, write_history, write_operator_stats, write_run_row
     from src.core.utils import initialize_csv_file
     from src.utils.data_loader import MarineDataset
 
@@ -168,6 +172,7 @@ def main() -> None:
                 run_data = solve_once(dataset_name, dataset, algorithm_name, run_id)
                 write_run_row(all_runs_csv, run_data)
                 write_history(args.output_dir, run_data)
+                write_operator_stats(args.output_dir, run_data)
                 done_set.add(key)
 
     print(f"\nWrote resumable runs: {all_runs_csv}")

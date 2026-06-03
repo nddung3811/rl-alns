@@ -64,6 +64,9 @@ class ALNS(BaseALNS):
         best_feasible_cost = float("inf")
         elite_pool = []
         cost_history = []
+        last_history_row = None
+        operator_stats = {}
+        completed_iterations = 0
         best_iter = 0
         temperature = config.ALNS_BASE_CONFIG["initial_temperature"]
         stopping_reason = "iteration_limit"
@@ -153,7 +156,7 @@ class ALNS(BaseALNS):
             if iteration > 0 and iteration % 500 == 0:
                 self.neighbor_graph *= 0.995
 
-            cost_history.append({
+            last_history_row = {
                 "iteration": iteration,
                 "time_elapsed": time.time() - t0,
                 "cost": candidate_cost if candidate_is_feasible else float("inf"),
@@ -176,7 +179,35 @@ class ALNS(BaseALNS):
                 "vessel_drop": candidate_used < old_used,
                 "delta_cost": old_cost - candidate_cost if candidate_is_feasible else float("-inf"),
                 "best_delta": prev_best_feasible_cost - best_feasible_cost if improved_best_feasible and math.isfinite(prev_best_feasible_cost) else 0.0,
-            })
+            }
+            completed_iterations = iteration + 1
+            delta_cost = old_cost - candidate_cost if candidate_is_feasible else 0.0
+            best_delta = (
+                prev_best_feasible_cost - best_feasible_cost
+                if improved_best_feasible and math.isfinite(prev_best_feasible_cost)
+                else 0.0
+            )
+            self._record_operator_event(
+                operator_stats,
+                action_name=action_name,
+                destroy_name=destroy_op.__name__,
+                repair_name=repair_op.__name__,
+                phase=self._phase_bin(iteration, iterations),
+                mode="random",
+                accepted=accepted,
+                candidate_feasible=candidate_is_feasible,
+                improved_current=candidate_is_feasible and candidate_cost < old_cost,
+                improved_best=improved_best_feasible,
+                vessel_drop=candidate_used < old_used,
+                delta_cost=delta_cost,
+                best_delta=best_delta,
+            )
+            self._append_sparse_history(
+                cost_history,
+                last_history_row,
+                improved_best=improved_best_feasible,
+                force=(iteration == 0 or iteration == iterations - 1),
+            )
 
             if ((iteration + 1) % log_every == 0) or (iteration == iterations - 1):
                 current_feasible = solution_is_feasible(solution.routes, self.dataset)
@@ -189,9 +220,10 @@ class ALNS(BaseALNS):
                 )
 
         exec_time = time.time() - t0
+        self._ensure_final_history(cost_history, last_history_row)
         run_metadata = {
             "time_limit_seconds": time_limit_seconds,
-            "completed_iterations": len(cost_history),
+            "completed_iterations": completed_iterations,
             "stopping_reason": stopping_reason,
         }
         print("best feasible cost:", best_feasible_cost)
@@ -206,6 +238,7 @@ class ALNS(BaseALNS):
                 "final_routes": [],
                 "execution_time": exec_time,
                 "cost_history": cost_history,
+                "operator_stats": self._operator_stats_rows(operator_stats),
                 **run_metadata,
             }
 
@@ -217,6 +250,7 @@ class ALNS(BaseALNS):
             "final_routes": best_feasible_solution.routes,
             "execution_time": exec_time,
             "cost_history": cost_history,
+            "operator_stats": self._operator_stats_rows(operator_stats),
             **run_metadata,
         }
 

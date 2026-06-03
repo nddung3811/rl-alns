@@ -1,4 +1,4 @@
-param(
+﻿param(
     [int]$Runs = 10,
     [int]$SecondsPerDebris = 5,
     [int]$MaxIterations = 100000000,
@@ -10,6 +10,10 @@ param(
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $Repo
+$env:MAIN_WRITE_HISTORY = "true"
+$env:MAIN_WRITE_OPERATOR_STATS = "true"
+$env:MAIN_PROGRESS_LOG_EVERY = "$MaxIterations"
+$env:MAIN_PRINT_ALNS_Q_CONFIG = "false"
 
 $PythonArgs = @(
     "-u",

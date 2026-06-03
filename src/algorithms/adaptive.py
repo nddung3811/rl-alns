@@ -77,6 +77,9 @@ class ALNS_ada(BaseALNS):
         best_feasible_cost = float("inf")
         elite_pool = []
         cost_history = []
+        last_history_row = None
+        operator_stats = {}
+        completed_iterations = 0
         best_iter = 0
         temperature = config.ALNS_ADA_CONFIG["initial_temperature"]
         stopping_reason = "iteration_limit"
@@ -175,37 +178,64 @@ class ALNS_ada(BaseALNS):
             if iteration > 0 and iteration % 500 == 0:
                 self.neighbor_graph *= 0.995
 
-            cost_history.append(
-                {
-                    "iteration": iteration,
-                    "time_elapsed": time.time() - t0,
-                    "cost": candidate_cost if candidate_is_feasible else float("inf"),
-                    "best_cost": best_feasible_cost,
-                    "old_cost": old_cost,
-                    "candidate_cost": candidate_cost,
-                    "best_before": prev_best_feasible_cost,
-                    "best_after": best_feasible_cost,
-                    "action": action_name,
-                    "destroy": destroy_op.__name__,
-                    "repair": repair_op.__name__,
-                    "strength": strength,
-                    "q": q,
-                    "accepted": accepted,
-                    "candidate_feasible": candidate_is_feasible,
-                    "improved_best": improved_best_feasible,
-                    "reward": reward,
-                    "old_used_vessels": old_used,
-                    "candidate_used_vessels": candidate_used,
-                    "vessel_delta": old_used - candidate_used,
-                    "vessel_drop": candidate_used < old_used,
-                    "delta_cost": old_cost - candidate_cost if candidate_is_feasible else float("-inf"),
-                    "best_delta": (
-                        prev_best_feasible_cost - best_feasible_cost
-                        if improved_best_feasible and math.isfinite(prev_best_feasible_cost)
-                        else 0.0
-                    ),
-                    "action_weight": self.action_weights[action_idx],
-                }
+            last_history_row = {
+                "iteration": iteration,
+                "time_elapsed": time.time() - t0,
+                "cost": candidate_cost if candidate_is_feasible else float("inf"),
+                "best_cost": best_feasible_cost,
+                "old_cost": old_cost,
+                "candidate_cost": candidate_cost,
+                "best_before": prev_best_feasible_cost,
+                "best_after": best_feasible_cost,
+                "action": action_name,
+                "destroy": destroy_op.__name__,
+                "repair": repair_op.__name__,
+                "strength": strength,
+                "q": q,
+                "accepted": accepted,
+                "candidate_feasible": candidate_is_feasible,
+                "improved_best": improved_best_feasible,
+                "reward": reward,
+                "old_used_vessels": old_used,
+                "candidate_used_vessels": candidate_used,
+                "vessel_delta": old_used - candidate_used,
+                "vessel_drop": candidate_used < old_used,
+                "delta_cost": old_cost - candidate_cost if candidate_is_feasible else float("-inf"),
+                "best_delta": (
+                    prev_best_feasible_cost - best_feasible_cost
+                    if improved_best_feasible and math.isfinite(prev_best_feasible_cost)
+                    else 0.0
+                ),
+                "action_weight": self.action_weights[action_idx],
+            }
+            completed_iterations = iteration + 1
+            delta_cost = old_cost - candidate_cost if candidate_is_feasible else 0.0
+            best_delta = (
+                prev_best_feasible_cost - best_feasible_cost
+                if improved_best_feasible and math.isfinite(prev_best_feasible_cost)
+                else 0.0
+            )
+            self._record_operator_event(
+                operator_stats,
+                action_name=action_name,
+                destroy_name=destroy_op.__name__,
+                repair_name=repair_op.__name__,
+                phase=self._phase_bin(iteration, iterations),
+                mode="roulette",
+                accepted=accepted,
+                candidate_feasible=candidate_is_feasible,
+                improved_current=candidate_is_feasible and candidate_cost < old_cost,
+                improved_best=improved_best_feasible,
+                vessel_drop=candidate_used < old_used,
+                reward=reward,
+                delta_cost=delta_cost,
+                best_delta=best_delta,
+            )
+            self._append_sparse_history(
+                cost_history,
+                last_history_row,
+                improved_best=improved_best_feasible,
+                force=(iteration == 0 or iteration == iterations - 1),
             )
 
             if ((iteration + 1) % log_every == 0) or (iteration == iterations - 1):
@@ -219,9 +249,10 @@ class ALNS_ada(BaseALNS):
                 )
 
         exec_time = time.time() - t0
+        self._ensure_final_history(cost_history, last_history_row)
         run_metadata = {
             "time_limit_seconds": time_limit_seconds,
-            "completed_iterations": len(cost_history),
+            "completed_iterations": completed_iterations,
             "stopping_reason": stopping_reason,
         }
         print("best feasible cost:", best_feasible_cost)
@@ -236,6 +267,7 @@ class ALNS_ada(BaseALNS):
                 "final_routes": [],
                 "execution_time": exec_time,
                 "cost_history": cost_history,
+                "operator_stats": self._operator_stats_rows(operator_stats),
                 **run_metadata,
             }
 
@@ -247,6 +279,7 @@ class ALNS_ada(BaseALNS):
             "final_routes": best_feasible_solution.routes,
             "execution_time": exec_time,
             "cost_history": cost_history,
+            "operator_stats": self._operator_stats_rows(operator_stats),
             **run_metadata,
         }
 

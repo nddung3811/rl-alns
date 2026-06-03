@@ -123,7 +123,14 @@ def write_run_row(csv_path: Path, run_data: dict[str, Any]) -> None:
     )
 
 
+def write_history_enabled() -> bool:
+    raw = os.getenv("MAIN_WRITE_HISTORY", "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
 def write_history(run_dir: Path, run_data: dict[str, Any]) -> None:
+    if not write_history_enabled():
+        return
     history = run_data["result"].get("cost_history") or []
     if not history:
         return
@@ -147,6 +154,39 @@ def write_history(run_dir: Path, run_data: dict[str, Any]) -> None:
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(history)
+
+
+def write_operator_stats_enabled() -> bool:
+    raw = os.getenv("MAIN_WRITE_OPERATOR_STATS", "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def write_operator_stats(run_dir: Path, run_data: dict[str, Any]) -> None:
+    if not write_operator_stats_enabled():
+        return
+    rows = run_data["result"].get("operator_stats") or []
+    if not rows:
+        return
+    spec = ALGORITHM_SPECS[run_data["algorithm"]]
+    dataset_slug = slugify(run_data["dataset_name"])
+    output_dir = (
+        run_dir
+        / spec["slug"]
+        / "per_run"
+        / dataset_slug
+        / f"seed_{run_data['run_id']:02d}"
+    )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / "operator_stats.csv"
+    fieldnames: list[str] = []
+    for row in rows:
+        for key in row:
+            if key not in fieldnames:
+                fieldnames.append(key)
+    with output_path.open("w", newline="", encoding="utf-8") as csvfile:
+        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def summarize_dataset_runs(dataset_name: str, algorithm_name: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
@@ -220,6 +260,16 @@ def main() -> None:
                 run_data = solve_once(dataset_name, dataset, algorithm_name, run_id)
                 write_run_row(all_runs_csv, run_data)
                 write_history(run_dir, run_data)
+                write_operator_stats(run_dir, run_data)
+                result = run_data["result"]
+                summary = run_data["summary"]
+                print(
+                    "    result: "
+                    f"best={result['final_cost']:.2f} | "
+                    f"feasible={summary['feasible']} | "
+                    f"iters={result.get('completed_iterations', '')} | "
+                    f"time={result['execution_time']:.2f}s"
+                )
                 algorithm_runs.append(run_data)
             row = summarize_dataset_runs(dataset_name, algorithm_name, algorithm_runs)
             dataset_rows.append(row)

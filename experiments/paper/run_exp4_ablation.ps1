@@ -24,6 +24,9 @@ $env:MAIN_RESULTS_ROOT = "results/paper_experiments/exp4_ablation/$Variant"
 $env:MAIN_ALGORITHMS = "ALNS-Q"
 $env:MAIN_NUM_RUNS = "$Runs"
 $env:MAIN_ITERATIONS = "$Iterations"
+$env:MAIN_WRITE_HISTORY = "false"
+$env:MAIN_PROGRESS_LOG_EVERY = "$Iterations"
+$env:MAIN_PRINT_ALNS_Q_CONFIG = "false"
 Remove-Item Env:MAIN_TIME_LIMIT_SECONDS -ErrorAction SilentlyContinue
 Remove-Item Env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS -ErrorAction SilentlyContinue
 $env:MAIN_BASE_SEED = "$BaseSeed"
