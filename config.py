@@ -34,7 +34,6 @@ TW_START_MEAN = 7.0
 TW_DURATION_MEAN = 3.5
 TW_JITTER = 2.0
 WORK_START_TIME = 8.0
-WORK_END_TIME = 24.0
 
 
 # =============================================================================
@@ -57,8 +56,8 @@ BASE_FLEET = {
     "fuel_tank_liters": 8000.0,
     "light_displacement_tons": 200.0,
     "labor_cost_per_hour": 50.0,
-    "daily_rental_cost": 300.0,
-    "daily_insurance_cost": 150.0,
+    "rental_cost_per_used_vessel": 300.0,
+    "insurance_cost_per_used_vessel": 150.0,
 }
 
 FLEET_TEMPLATES = [
@@ -68,8 +67,8 @@ FLEET_TEMPLATES = [
         "fuel_tank_liters": 7000.0,
         "light_displacement_tons": 180.0,
         "labor_cost_per_hour": 54.0,
-        "daily_rental_cost": 280.0,
-        "daily_insurance_cost": 140.0,
+        "rental_cost_per_used_vessel": 280.0,
+        "insurance_cost_per_used_vessel": 140.0,
     },
     {
         "capacity_tons": 28.0,
@@ -77,8 +76,8 @@ FLEET_TEMPLATES = [
         "fuel_tank_liters": 7600.0,
         "light_displacement_tons": 195.0,
         "labor_cost_per_hour": 52.0,
-        "daily_rental_cost": 300.0,
-        "daily_insurance_cost": 150.0,
+        "rental_cost_per_used_vessel": 300.0,
+        "insurance_cost_per_used_vessel": 150.0,
     },
     {
         "capacity_tons": 32.0,
@@ -86,8 +85,8 @@ FLEET_TEMPLATES = [
         "fuel_tank_liters": 8200.0,
         "light_displacement_tons": 210.0,
         "labor_cost_per_hour": 49.0,
-        "daily_rental_cost": 325.0,
-        "daily_insurance_cost": 160.0,
+        "rental_cost_per_used_vessel": 325.0,
+        "insurance_cost_per_used_vessel": 160.0,
     },
     {
         "capacity_tons": 36.0,
@@ -95,8 +94,8 @@ FLEET_TEMPLATES = [
         "fuel_tank_liters": 9000.0,
         "light_displacement_tons": 230.0,
         "labor_cost_per_hour": 47.0,
-        "daily_rental_cost": 345.0,
-        "daily_insurance_cost": 170.0,
+        "rental_cost_per_used_vessel": 345.0,
+        "insurance_cost_per_used_vessel": 170.0,
     },
 ]
 
@@ -140,8 +139,8 @@ def select_fleet_by_debris(num_debris):
         f["id"] = i + 1
         f["capacity_tons"] *= capacity_scale
         f["fuel_tank_liters"] *= fuel_tank_scale
-        f["daily_rental_cost"] *= fixed_cost_scale
-        f["daily_insurance_cost"] *= fixed_cost_scale
+        f["rental_cost_per_used_vessel"] *= fixed_cost_scale
+        f["insurance_cost_per_used_vessel"] *= fixed_cost_scale
         f["labor_cost_per_hour"] *= labor_cost_scale
 
         fleets.append(f)

@@ -79,7 +79,10 @@ def _simulate_route_for_vessel(route, fleet_cfg, ds):
     fuel_cost = config.FUEL_COST_PER_LITER * fuel
     route_duration = max(0.0, time - start_time) if route else 0.0
     labor_cost = fleet_cfg["labor_cost_per_hour"] * route_duration
-    fixed_cost = fleet_cfg["daily_rental_cost"] + fleet_cfg["daily_insurance_cost"]
+    fixed_cost = (
+        fleet_cfg["rental_cost_per_used_vessel"]
+        + fleet_cfg["insurance_cost_per_used_vessel"]
+    )
     return fuel_cost + labor_cost + fixed_cost + penalty
 
 
@@ -190,7 +193,8 @@ def marine_route_report(route, route_idx, ds: MarineDataset):
     route_duration = max(0.0, time - start_time) if route else 0.0
     labor_cost = fleet["labor_cost_per_hour"] * route_duration if fleet is not None else 0.0
     fixed_cost = (
-        fleet["daily_rental_cost"] + fleet["daily_insurance_cost"]
+        fleet["rental_cost_per_used_vessel"]
+        + fleet["insurance_cost_per_used_vessel"]
         if fleet is not None and route
         else 0.0
     )
