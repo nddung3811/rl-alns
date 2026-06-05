@@ -144,6 +144,7 @@ def greedy_insert(solution, dataset, evaluate, removed, **kwargs):
 
 def regret_insert(solution, dataset, evaluate, removed, **kwargs):
     _refresh_solution_cost(solution, dataset, evaluate)
+    route_costs = _route_cost_cache(solution, dataset)
     removed = removed[:]
     forbid_empty_route_insert = bool(kwargs.get("forbid_empty_route_insert", False))
 
@@ -204,8 +205,7 @@ def regret_insert(solution, dataset, evaluate, removed, **kwargs):
         if best_node is None or best_route is None:
             break
 
-        solution.routes[best_route].insert(best_pos, best_node)
-        _refresh_solution_cost(solution, dataset, evaluate)
+        _commit_insert_with_cache(solution, dataset, best_node, best_route, best_pos, route_costs)
 
         removed.remove(best_node)
 
