@@ -52,3 +52,4 @@ scripts/build_thesis_snapshot.py
 .idea/
 .DS_Store
 Thumbs.db
+REPO_HANDOVER.md

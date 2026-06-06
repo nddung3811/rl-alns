@@ -1,5 +1,5 @@
 ﻿param(
-    [int]$Runs = 5,
+    [int]$Runs = 20,
     [int]$Iterations = 20000,
     [int]$BaseSeed = 20450806,
     [switch]$DryRun
@@ -23,7 +23,7 @@ $env:MAIN_PRINT_ALNS_Q_CONFIG = "false"
 Remove-Item Env:MAIN_TIME_LIMIT_SECONDS -ErrorAction SilentlyContinue
 Remove-Item Env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS -ErrorAction SilentlyContinue
 $env:MAIN_BASE_SEED = "$BaseSeed"
-$env:MAIN_DATASETS = "val/100_normal/marine_debris_100_normal_03.csv,val/100_heterogeneous/marine_debris_100_heterogeneous_03.csv,val/100_clustered_outliers/marine_debris_100_clustered_outliers_03.csv"
+$env:MAIN_DATASETS = "val/100_heterogeneous/marine_debris_100_heterogeneous_03.csv"
 
 $Selected = python scripts/print_selected_params.py | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -67,7 +67,7 @@ $Configs = @(
 )
 
 Write-Host "Experiment 1-C: ALNS-Q parameter tuning"
-Write-Host "  configs: $($Configs.Count) | datasets: 3 | runs/value: $Runs | iterations: $Iterations"
+Write-Host "  configs: $($Configs.Count) | datasets: 1 | runs/value: $Runs | iterations: $Iterations"
 
 foreach ($Cfg in $Configs) {
     if ($DryRun) {

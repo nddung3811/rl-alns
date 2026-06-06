@@ -183,7 +183,7 @@ def _env_bool(default, *names):
 SELECTED_ALNS_COMMON_CONFIG = {
     "elite_size": 5,
     "initial_temperature": 4000.0,
-    "cooling_rate": 0.9995,
+    "cooling_rate": 0.9990,
     "restart_stagnation": 600,
     "restart_temperature_floor": 250.0,
     "destroy_q_min_abs": 5,

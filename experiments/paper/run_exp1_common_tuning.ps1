@@ -1,5 +1,5 @@
 ﻿param(
-    [int]$Runs = 5,
+    [int]$Runs = 20,
     [int]$Iterations = 20000,
     [int]$BaseSeed = 20450806,
     [switch]$DryRun
@@ -22,19 +22,19 @@ $env:MAIN_PROGRESS_LOG_EVERY = "$Iterations"
 Remove-Item Env:MAIN_TIME_LIMIT_SECONDS -ErrorAction SilentlyContinue
 Remove-Item Env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS -ErrorAction SilentlyContinue
 $env:MAIN_BASE_SEED = "$BaseSeed"
-$env:MAIN_DATASETS = "val/100_normal/marine_debris_100_normal_03.csv,val/100_heterogeneous/marine_debris_100_heterogeneous_03.csv,val/100_clustered_outliers/marine_debris_100_clustered_outliers_03.csv"
+$env:MAIN_DATASETS = "val/100_heterogeneous/marine_debris_100_heterogeneous_03.csv"
 
-$Selected = python scripts/print_selected_params.py | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
+# Fixed pre-tuning reference grid. Do not read SELECTED_ALNS_COMMON_CONFIG here,
+# because that block is updated after Exp1-A and would otherwise change the
+# meaning of the reference row when reproducing the tuning screen.
 $Base = @{
-    Temperature = $Selected.common.initial_temperature
-    Cooling = $Selected.common.cooling_rate
-    Restart = $Selected.common.restart_stagnation
-    RestartFloor = $Selected.common.restart_temperature_floor
-    Elite = $Selected.common.elite_size
-    QMin = $Selected.common.destroy_q_min_abs
-    QMax = $Selected.common.destroy_q_max_abs
+    Temperature = "4000"
+    Cooling = "0.9995"
+    Restart = "600"
+    RestartFloor = "250"
+    Elite = "5"
+    QMin = "5"
+    QMax = "9"
 }
 
 function New-Cfg {
@@ -66,7 +66,7 @@ $Configs = @(
 
 Write-Host "Experiment 1-A: shared ALNS parameter tuning"
 Write-Host "  policy: ALNS"
-Write-Host "  configs: $($Configs.Count) | datasets: 3 | runs/value: $Runs | iterations: $Iterations"
+Write-Host "  configs: $($Configs.Count) | datasets: 1 | runs/value: $Runs | iterations: $Iterations"
 
 foreach ($Cfg in $Configs) {
     if ($DryRun) {

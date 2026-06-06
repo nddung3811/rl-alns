@@ -1,5 +1,5 @@
 ﻿param(
-    [int]$Runs = 5,
+    [int]$Runs = 20,
     [int]$Iterations = 20000,
     [int]$BaseSeed = 20450806,
     [switch]$DryRun
@@ -22,12 +22,12 @@ $env:MAIN_PROGRESS_LOG_EVERY = "$Iterations"
 Remove-Item Env:MAIN_TIME_LIMIT_SECONDS -ErrorAction SilentlyContinue
 Remove-Item Env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS -ErrorAction SilentlyContinue
 $env:MAIN_BASE_SEED = "$BaseSeed"
-$env:MAIN_DATASETS = "val/100_normal/marine_debris_100_normal_03.csv,val/100_heterogeneous/marine_debris_100_heterogeneous_03.csv,val/100_clustered_outliers/marine_debris_100_clustered_outliers_03.csv"
+$env:MAIN_DATASETS = "val/100_heterogeneous/marine_debris_100_heterogeneous_03.csv"
 
 $Values = @("0.05", "0.10", "0.20", "0.30", "0.50")
 
 Write-Host "Experiment 1-B: ALNS-Ada rho tuning"
-Write-Host "  values: $($Values.Count) | datasets: 3 | runs/value: $Runs | iterations: $Iterations"
+Write-Host "  values: $($Values.Count) | datasets: 1 | runs/value: $Runs | iterations: $Iterations"
 
 foreach ($Rho in $Values) {
     $Tag = "rho_" + $Rho.Replace(".", "")
