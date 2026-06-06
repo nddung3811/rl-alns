@@ -1,7 +1,9 @@
-param(
+﻿param(
     [int]$Runs = 5,
     [int]$Iterations = 20000,
     [int]$BaseSeed = 20450806,
+    [int]$Workers = 4,
+    [string]$RunName = "",
     [switch]$DryRun
 )
 
@@ -10,4 +12,6 @@ param(
     -Runs $Runs `
     -Iterations $Iterations `
     -BaseSeed $BaseSeed `
+    -Workers $Workers `
+    -RunName $RunName `
     -DryRun:$DryRun

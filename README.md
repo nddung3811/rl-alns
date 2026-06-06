@@ -69,6 +69,10 @@ python main.py
 - `MAIN_DATASETS`: danh sach bo du lieu can chay
 - `MAIN_ALGORITHMS`: loc thuat toan theo `name` trong `ALGORITHM_SPECS`
 - `MAIN_NUM_RUNS`: so run moi thuat toan
+- `MAIN_WORKERS`: so process doc lap. Gia tri mac dinh `1` la chay tuan tu;
+  dat lon hon `1` de chay song song theo seed/run doc lap.
+- `MAIN_RUN_DIR`: thu muc run co dinh. Neu dat bien nay, chay lai cung lenh se
+  bo qua cac `(dataset, algorithm, run_id)` da co trong `all_runs.csv`.
 - `MAIN_ITERATIONS`, `MAIN_ALNS_ITERATIONS`, `MAIN_ALNS_ADA_ITERATIONS`, `MAIN_ALNS_Q_ITERATIONS`
 - `MAIN_ALNS_Q_ALPHA`, `MAIN_ALNS_Q_GAMMA`, `MAIN_ALNS_Q_TAU`
 - `MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS`: ngan sach thoi gian theo moi diem rac;
@@ -116,6 +120,19 @@ chay co dinh `20.000` vong lap de ket qua tuning khong phu thuoc toc do may.
 .\experiments\paper\run_exp1_q_tuning.ps1
 .\experiments\paper\run_exp1_confirm.ps1
 ```
+
+Exp1 scripts mac dinh dung `-Workers 4` de chay song song theo seed doc lap.
+De giu ket qua de resume va tong hop giong cach chay tuan tu, nen dat chung mot
+`-RunName`:
+
+```powershell
+.\experiments\paper\run_exp1_ada_rho_tuning.ps1 -Workers 4 -RunName server_run
+.\experiments\paper\run_exp1_q_tuning.ps1 -Workers 4 -RunName server_run
+```
+
+Neu job bi ngat, chay lai dung lenh cu; runner se doc `all_runs.csv` trong
+thu muc `server_run` va bo qua cac seed da hoan tat.
+Neu can chay tuan tu de doi chieu, truyen them `-Workers 1`.
 
 Thuc nghiem chat luong chay tuan tu tren mot terminal. Voi moi bo du lieu,
 runner chay lan luot `ALNS`, `ALNS-Ada`, `ALNS-Q` va cac seed tuong ung truoc

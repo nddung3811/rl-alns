@@ -2,6 +2,8 @@
     [int]$Runs = 20,
     [int]$Iterations = 20000,
     [int]$BaseSeed = 20450806,
+    [int]$Workers = 4,
+    [string]$RunName = "",
     [switch]$DryRun
 )
 
@@ -19,9 +21,11 @@ $env:MAIN_ALNS_Q_ITERATIONS = "$Iterations"
 $env:MAIN_WRITE_HISTORY = "true"
 $env:MAIN_WRITE_OPERATOR_STATS = "true"
 $env:MAIN_PROGRESS_LOG_EVERY = "$Iterations"
+$env:MAIN_WORKERS = "$Workers"
 $env:MAIN_PRINT_ALNS_Q_CONFIG = "false"
 Remove-Item Env:MAIN_TIME_LIMIT_SECONDS -ErrorAction SilentlyContinue
 Remove-Item Env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS -ErrorAction SilentlyContinue
+Remove-Item Env:MAIN_RUN_DIR -ErrorAction SilentlyContinue
 $env:MAIN_BASE_SEED = "$BaseSeed"
 $env:MAIN_DATASETS = "val/100_heterogeneous/marine_debris_100_heterogeneous_03.csv"
 
@@ -67,7 +71,7 @@ $Configs = @(
 )
 
 Write-Host "Experiment 1-C: ALNS-Q parameter tuning"
-Write-Host "  configs: $($Configs.Count) | datasets: 1 | runs/value: $Runs | iterations: $Iterations"
+Write-Host "  configs: $($Configs.Count) | datasets: 1 | runs/value: $Runs | iterations: $Iterations | workers: $Workers"
 
 foreach ($Cfg in $Configs) {
     if ($DryRun) {
@@ -76,6 +80,12 @@ foreach ($Cfg in $Configs) {
     }
 
     $env:MAIN_RESULTS_ROOT = "results/paper_experiments/exp1_q_tuning/$($Cfg.Tag)"
+    if ($RunName.Trim()) {
+        $env:MAIN_RUN_DIR = "results/paper_experiments/exp1_q_tuning/$($Cfg.Tag)/$RunName"
+    }
+    else {
+        Remove-Item Env:MAIN_RUN_DIR -ErrorAction SilentlyContinue
+    }
     $env:MAIN_ALNS_Q_ALPHA = $Cfg.Alpha
     $env:MAIN_ALNS_Q_GAMMA = $Cfg.Gamma
     $env:MAIN_ALNS_Q_TAU = $Cfg.Tau

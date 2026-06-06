@@ -18,7 +18,7 @@ destroy--repair pool, seed budget, and wall-clock budget. Exploratory baselines 
 as ACO, nearest-neighbor, and adapted external selectors are intentionally excluded
 from the documented workflow.
 
-Run the scripts sequentially in one terminal. If PowerShell blocks local scripts,
+Run the scripts sequentially by default. If PowerShell blocks local scripts,
 enable them only for the current terminal:
 
 ```powershell
@@ -32,8 +32,9 @@ parameters with the neutral random-selection policy. Exp1-B tunes only the
 adaptive reaction factor `rho`. Exp1-C tunes RL-specific parameters after the
 shared settings have been frozen.
 
-All Experiment-1 runners use a fixed budget of `20,000` search iterations per
-run by default. This keeps parameter screening independent from machine speed.
+All Experiment-1 runners use one validation instance and 20 independent seeds
+per configuration by default. Each run has a fixed budget of `20,000` search
+iterations. This keeps parameter screening independent from machine speed.
 Override the budget with `-Iterations` only for an explicitly separate
 calibration study. Experiment-1 histories are sparse: they record only the first
 iteration, final iteration, and iterations where the best feasible cost changes.
@@ -45,7 +46,21 @@ PowerShell progress output is reduced to the final iteration by default.
 .\experiments\paper\run_exp1_q_tuning.ps1
 ```
 
-The screening phases use the three validation instances. After each phase, update
+Experiment 1 can be parallelized safely at the independent-seed level. The
+Exp1 PowerShell runners default to `-Workers 4`. Use `-Workers 1` for strict
+sequential execution. Set `-RunName` to a fixed folder name when using
+multiprocessing so that interrupted jobs can resume from the same `all_runs.csv`:
+
+```powershell
+.\experiments\paper\run_exp1_ada_rho_tuning.ps1 -Workers 4 -RunName server_run
+.\experiments\paper\run_exp1_q_tuning.ps1 -Workers 4 -RunName server_run
+```
+
+Only the parent process writes result files. Completed `(dataset, policy, seed)`
+tuples are skipped on rerun, and `all_runs.csv` is sorted after the job finishes.
+
+The screening phases use `val/100_heterogeneous/marine_debris_100_heterogeneous_03.csv`.
+After each phase, update
 only the corresponding selected-parameter block in `config.py`:
 
 - `SELECTED_ALNS_COMMON_CONFIG` after Exp1-A.
