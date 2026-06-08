@@ -1,6 +1,6 @@
 ﻿param(
     [int]$Iterations = 20000,
-    [int]$Runs = 10,
+    [int]$Runs = 20,
     [int]$BaseSeed = 20450830,
     [string]$Datasets = "train/100_heterogeneous/marine_debris_100_heterogeneous_04.csv",
     [int]$Workers = 4,
