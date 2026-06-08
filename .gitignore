@@ -32,7 +32,7 @@ results/
 
 # Thesis and paper sources are maintained separately from the code repository.
 ĐỒ_ÁN/
-paper/
+/paper/
 scripts/build_thesis_snapshot.py
 REPO_HANDOVER.md
 
