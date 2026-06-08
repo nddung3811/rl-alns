@@ -1,7 +1,8 @@
 param(
     [int]$Iterations = 20000,
     [int]$Runs = 10,
-    [int]$BaseSeed = 20450806
+    [int]$BaseSeed = 20450806,
+    [int]$Workers = 4
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,7 +14,8 @@ foreach ($Alg in $Algorithms) {
         -Algorithm $Alg `
         -Iterations $Iterations `
         -Runs $Runs `
-        -BaseSeed $BaseSeed
+        -BaseSeed $BaseSeed `
+        -Workers $Workers
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

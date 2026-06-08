@@ -3,6 +3,7 @@
     [int]$SecondsPerDebris = 5,
     [int]$MaxIterations = 100000000,
     [int]$BaseSeed = 20450806,
+    [int]$Workers = 4,
     [switch]$Overwrite,
     [switch]$DryRun
 )
@@ -21,7 +22,8 @@ $PythonArgs = @(
     "--runs", "$Runs",
     "--seconds-per-debris", "$SecondsPerDebris",
     "--max-iterations", "$MaxIterations",
-    "--base-seed", "$BaseSeed"
+    "--base-seed", "$BaseSeed",
+    "--workers", "$Workers"
 )
 if ($Overwrite) {
     $PythonArgs += "--overwrite"

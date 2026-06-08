@@ -12,6 +12,7 @@ import argparse
 import csv
 import os
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 
@@ -88,6 +89,17 @@ def configure_environment(args: argparse.Namespace) -> None:
     os.environ.setdefault("MAIN_WRITE_OPERATOR_STATS", "true")
     os.environ.setdefault("MAIN_PROGRESS_LOG_EVERY", str(args.max_iterations))
     os.environ.setdefault("MAIN_PRINT_ALNS_Q_CONFIG", "false")
+    os.environ["MAIN_WORKERS"] = "1"
+
+
+def solve_task(task: tuple[str, str, int]) -> dict:
+    """Solve one dataset-policy-seed task in a worker process."""
+    dataset_name, algorithm_name, run_id = task
+    from main import solve_once
+    from src.utils.data_loader import MarineDataset
+
+    dataset = MarineDataset(dataset_name)
+    return solve_once(dataset_name, dataset, algorithm_name, run_id)
 
 
 def parse_args() -> argparse.Namespace:
@@ -96,6 +108,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seconds-per-debris", type=float, default=5.0, help="wall-clock budget multiplier")
     parser.add_argument("--max-iterations", type=int, default=100_000_000, help="safety iteration cap")
     parser.add_argument("--base-seed", type=int, default=20_450_806)
+    parser.add_argument("--workers", type=int, default=4, help="parallel worker processes for independent runs")
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -112,6 +125,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("--seconds-per-debris must be positive")
     if args.max_iterations <= 0:
         parser.error("--max-iterations must be positive")
+    if args.workers <= 0:
+        parser.error("--workers must be positive")
     return args
 
 
@@ -125,7 +140,7 @@ def main() -> None:
     total = len(datasets) * len(algorithms) * args.runs
 
     print("Experiment 3 - Resumable Time-Budgeted Operator-Selection Study")
-    print(f"datasets={len(datasets)} | algorithms={','.join(algorithms)} | runs={args.runs}")
+    print(f"datasets={len(datasets)} | algorithms={','.join(algorithms)} | runs={args.runs} | workers={args.workers}")
     print(f"budget={args.seconds_per_debris:g} * N seconds | max_iterations={args.max_iterations}")
     print(f"output={args.output_dir}")
     print("order=dataset -> algorithm -> run")
@@ -162,6 +177,26 @@ def main() -> None:
             continue
         dataset = MarineDataset(dataset_name)
         print(f"\nDataset: {dataset_name} | debris={dataset.n_debris} | fleet={len(dataset.fleets)}")
+        tasks = [
+            (dataset_name, algorithm_name, run_id)
+            for algorithm_name in algorithms
+            for run_id in range(1, args.runs + 1)
+            if (dataset_name, algorithm_name, run_id) not in done_set
+        ]
+        if args.workers > 1 and len(tasks) > 1:
+            with ProcessPoolExecutor(max_workers=args.workers) as executor:
+                future_by_task = {task: executor.submit(solve_task, task) for task in tasks}
+                for task in tasks:
+                    completed += 1
+                    dataset_key, algorithm_name, run_id = task
+                    print(f"  [{completed}/{total}] {algorithm_name} run {run_id}/{args.runs}")
+                    future = future_by_task[task]
+                    run_data = future.result()
+                    write_run_row(all_runs_csv, run_data)
+                    write_history(args.output_dir, run_data)
+                    write_operator_stats(args.output_dir, run_data)
+                    done_set.add(task)
+            continue
         for algorithm_name in algorithms:
             for run_id in range(1, args.runs + 1):
                 key = (dataset_name, algorithm_name, run_id)

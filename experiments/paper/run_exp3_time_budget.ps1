@@ -5,6 +5,7 @@
     [int]$SecondsPerDebris = 5,
     [int]$MaxIterations = 100000000,
     [int]$BaseSeed = 20450806,
+    [int]$Workers = 4,
     [switch]$DryRun
 )
 
@@ -32,6 +33,7 @@ $env:MAIN_RESULTS_ROOT = "results/paper_experiments/exp3_time_budget/sequential/
 $env:MAIN_ALGORITHMS = $Algorithm
 $env:MAIN_NUM_RUNS = "$Runs"
 $env:MAIN_ITERATIONS = "$MaxIterations"
+$env:MAIN_WORKERS = "$Workers"
 $env:MAIN_ALNS_ITERATIONS = "$MaxIterations"
 $env:MAIN_ALNS_ADA_ITERATIONS = "$MaxIterations"
 $env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS = "$SecondsPerDebris"
@@ -43,7 +45,7 @@ $env:MAIN_PRINT_ALNS_Q_CONFIG = "false"
 $env:MAIN_BASE_SEED = "$BaseSeed"
 $env:MAIN_DATASETS = ($Datasets -join ",")
 
-Write-Host "=== Experiment 3 time budget: algorithm=$Algorithm datasets=$($Datasets.Count) ==="
+Write-Host "=== Experiment 3 time budget: algorithm=$Algorithm datasets=$($Datasets.Count) workers=$Workers ==="
 Write-Host "budget=$SecondsPerDebris * N seconds | max_iterations=$MaxIterations | runs=$Runs"
 if ($DryRun) {
     Write-Host "Dry-run only: main.py was not started."

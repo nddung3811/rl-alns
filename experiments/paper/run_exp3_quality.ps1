@@ -3,7 +3,8 @@
     [string]$Algorithm = "ALNS-Q",
     [int]$Iterations = 20000,
     [int]$Runs = 10,
-    [int]$BaseSeed = 20450806
+    [int]$BaseSeed = 20450806,
+    [int]$Workers = 4
 )
 
 $ErrorActionPreference = "Stop"
@@ -58,6 +59,7 @@ $env:MAIN_RESULTS_ROOT = "results/paper_experiments/exp3_quality/sequential/$Slu
 $env:MAIN_ALGORITHMS = $Algorithm
 $env:MAIN_NUM_RUNS = "$Runs"
 $env:MAIN_ITERATIONS = "$Iterations"
+$env:MAIN_WORKERS = "$Workers"
 $env:MAIN_WRITE_HISTORY = "true"
 $env:MAIN_WRITE_OPERATOR_STATS = "true"
 $env:MAIN_PROGRESS_LOG_EVERY = "$Iterations"
@@ -67,7 +69,7 @@ Remove-Item Env:MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS -ErrorAction SilentlyContinue
 $env:MAIN_BASE_SEED = "$BaseSeed"
 $env:MAIN_DATASETS = ($Datasets -join ",")
 
-Write-Host "=== Experiment 3 quality: algorithm=$Algorithm datasets=$($Datasets.Count) ==="
+Write-Host "=== Experiment 3 quality: algorithm=$Algorithm datasets=$($Datasets.Count) workers=$Workers ==="
 $Datasets | ForEach-Object { Write-Host "  $_" }
 python -u main.py
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
