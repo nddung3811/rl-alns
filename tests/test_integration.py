@@ -54,7 +54,6 @@ def test_documented_exp3_scripts_exist():
         "run_exp1_ada_rho_tuning.ps1",
         "run_exp1_q_tuning.ps1",
         "run_exp1_tuning.ps1",
-        "run_exp1_confirm.ps1",
         "run_exp3_quality.ps1",
         "run_exp3_quality_all.ps1",
         "run_exp3_time_budget.ps1",
@@ -89,12 +88,12 @@ def test_main_exposes_only_three_operator_selection_policies():
         assert unsupported not in content
 
 
-def test_exp1_confirmation_uses_independent_calibration_instance():
-    content = (PAPER_SCRIPTS / "run_exp1_confirm.ps1").read_text(encoding="utf-8")
+def test_exp1_has_no_confirmation_phase_in_documented_workflow():
+    readme = (PAPER_SCRIPTS / "README.md").read_text(encoding="utf-8")
 
-    assert "train/100_heterogeneous/marine_debris_100_heterogeneous_04.csv" in content
-    assert "exp1_confirm_calibration" in content
-    assert "test/100_heterogeneous/marine_debris_100_heterogeneous_01.csv" not in content
+    assert not (PAPER_SCRIPTS / "run_exp1_confirm.ps1").exists()
+    assert "run_exp1_confirm.ps1" not in readme
+    assert "exp1_confirm_calibration" not in readme
 
 
 def test_exp1_uses_fixed_iteration_budget():
@@ -102,7 +101,6 @@ def test_exp1_uses_fixed_iteration_budget():
         "run_exp1_common_tuning.ps1",
         "run_exp1_ada_rho_tuning.ps1",
         "run_exp1_q_tuning.ps1",
-        "run_exp1_confirm.ps1",
     ):
         content = (PAPER_SCRIPTS / script_name).read_text(encoding="utf-8")
         assert "[int]$Iterations = 20000" in content

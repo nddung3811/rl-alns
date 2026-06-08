@@ -65,26 +65,10 @@ only the corresponding selected-parameter block in `config.py`:
 
 - `SELECTED_ALNS_COMMON_CONFIG` after Exp1-A.
 - `SELECTED_ALNS_ADA_CONFIG` after Exp1-B.
-- `SELECTED_ALNS_Q_CONFIG` after Exp1-C and confirmation.
+- `SELECTED_ALNS_Q_CONFIG` after Exp1-C.
 
 The PowerShell runners read these blocks automatically. Do not copy frozen values
 manually into individual runner files.
-
-The next stage confirms the shortlisted Q-specific settings on an independent calibration instance
-that is not used by Experiment 3:
-
-```powershell
-.\experiments\paper\run_exp1_confirm.ps1
-```
-
-The default confirmation instance is:
-
-```text
-train/100_heterogeneous/marine_debris_100_heterogeneous_04.csv
-```
-
-Select the final setting using feasibility and normalized per-instance gaps. Do
-not rank configurations by averaging absolute costs across different instances.
 
 ## Experiment 3: Time-Budgeted Solution Quality
 

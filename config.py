@@ -201,8 +201,8 @@ SELECTED_ALNS_Q_CONFIG = {
     "tau_min": 0.50,
     "tau_decay": 0.9995,
     "stagnation_bins": (600, 3000),
-    "neighbor_enable_ratio": 0.15,
-    "neighbor_early_probe_prob": 0.12,
+    "neighbor_enable_ratio": 0.30,
+    "neighbor_early_probe_prob": 0.08,
 }
 
 

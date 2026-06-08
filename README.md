@@ -118,7 +118,6 @@ chay co dinh `20.000` vong lap de ket qua tuning khong phu thuoc toc do may.
 .\experiments\paper\run_exp1_common_tuning.ps1
 .\experiments\paper\run_exp1_ada_rho_tuning.ps1
 .\experiments\paper\run_exp1_q_tuning.ps1
-.\experiments\paper\run_exp1_confirm.ps1
 ```
 
 Exp1 scripts mac dinh dung `-Workers 4` de chay song song theo seed doc lap.
