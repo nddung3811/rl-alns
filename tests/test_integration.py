@@ -36,12 +36,15 @@ def test_exp3_python_runner_orders_instance_then_algorithm_then_seed():
     assert "write_run_row(all_runs_csv, run_data)" in content
 
 
-def test_main_has_no_parallel_execution_mode():
+def test_main_parallel_execution_is_worker_gated():
     content = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
 
     assert "MAIN_RUN_MODE" not in content
     assert "parallel_by_seed" not in content
-    assert "ProcessPoolExecutor" not in content
+    assert 'os.getenv("MAIN_WORKERS", "1")' in content
+    assert 'mode = "sequential" if workers == 1 else f"multiprocess workers={workers}"' in content
+    assert "ProcessPoolExecutor" in content
+    assert "as_completed" in content
 
 
 def test_documented_exp3_scripts_exist():

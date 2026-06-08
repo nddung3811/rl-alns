@@ -40,7 +40,7 @@ class QAssistedConfig:
 
 
 class QLearningActionSelector:
-    def __init__(self, n_states=12, n_actions=20, alpha=0.10, gamma=0.40, softmax_tau=1.2, softmax_tau_min=0.5, softmax_tau_decay=0.9995, q_init=0.0, q_noise=1e-3, **kwargs):
+    def __init__(self, n_states=12, n_actions=20, alpha=0.10, gamma=0.40, softmax_tau=0.8, softmax_tau_min=0.5, softmax_tau_decay=0.9995, q_init=0.0, q_noise=1e-3, **kwargs):
         self.n_states = n_states
         self.n_actions = n_actions
         self.alpha = alpha

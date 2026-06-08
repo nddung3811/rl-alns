@@ -16,9 +16,9 @@ ROOT = Path("results/paper_experiments/exp3_quality")
 OUT = Path("results/paper_experiments/summary/exp3_operator_selection")
 POLICIES = ("ALNS", "ALNS-Ada", "ALNS-Q")
 POLICY_LABELS = {
-    "ALNS": "Ngẫu nhiên",
-    "ALNS-Ada": "Roulette thích nghi",
-    "ALNS-Q": "Q-learning theo trạng thái",
+    "ALNS": "Ng\u1eabu nhi\u00ean",
+    "ALNS-Ada": "Roulette th\u00edch nghi",
+    "ALNS-Q": "Q-learning theo tr\u1ea1ng th\u00e1i",
 }
 ALGORITHM_ALIASES = {"RL-Online-Learning": "ALNS-Q"}
 SLUG_ALIASES = {"rl_online_learning": "alns_q"}
@@ -34,9 +34,9 @@ DATASET_PATTERN = re.compile(
     r"marine_debris_(?P<size>\d+)_(?P<family>normal|heterogeneous|clustered_outliers)_(?P<instance>\d+)\.csv$"
 )
 FAMILY_LABELS = {
-    "normal": "Phân bố thường",
-    "heterogeneous": "Không đồng nhất",
-    "clustered_outliers": "Phân cụm, ngoại lai",
+    "normal": "Ph\u00e2n b\u1ed1 th\u01b0\u1eddng",
+    "heterogeneous": "Kh\u00f4ng \u0111\u1ed3ng nh\u1ea5t",
+    "clustered_outliers": "Ph\u00e2n c\u1ee5m, ngo\u1ea1i lai",
 }
 FAMILY_SHORT = {
     "normal": "N",
@@ -296,17 +296,21 @@ def _plot_gap_heatmap(gaps: pd.DataFrame, path: Path) -> None:
     ))
     data = gaps.loc[ordered, list(POLICIES)].to_numpy(dtype=float)
     labels = [_dataset_metadata(dataset)["instance_label"] for dataset in ordered]
-    fig, ax = plt.subplots(figsize=(8.4, 9.0))
-    image = ax.imshow(data, cmap="YlOrRd", aspect="auto", vmin=0.0)
+    fig, ax = plt.subplots(figsize=(8.0, 7.8))
+    image = ax.imshow(data, cmap="Blues", aspect="auto", vmin=0.0)
     ax.set_xticks(range(len(POLICIES)), [POLICY_LABELS[p] for p in POLICIES])
-    ax.set_yticks(range(len(labels)), labels)
-    ax.set_xlabel("Chính sách chọn toán tử")
-    ax.set_ylabel("Bộ dữ liệu kiểm thử")
-    ax.set_title("Độ lệch chi phí so với chính sách tốt nhất trên từng bộ dữ liệu")
+    ax.set_yticks(range(len(labels)), labels, fontsize=8)
+    ax.set_xlabel("Ch\u00ednh s\u00e1ch ch\u1ecdn to\u00e1n t\u1eed")
+    ax.set_ylabel("B\u1ed9 d\u1eef li\u1ec7u ki\u1ec3m th\u1eed")
+    ax.set_title("\u0110\u1ed9 l\u1ec7ch chi ph\u00ed so v\u1edbi ch\u00ednh s\u00e1ch t\u1ed1t nh\u1ea5t tr\u00ean t\u1eebng b\u1ed9 d\u1eef li\u1ec7u")
+    for boundary in (6, 12, 18):
+        ax.axhline(boundary - 0.5, color="white", linewidth=2.0)
     for row in range(data.shape[0]):
         for column in range(data.shape[1]):
-            ax.text(column, row, f"{data[row, column]:.2f}%", ha="center", va="center", fontsize=7)
-    fig.colorbar(image, ax=ax, label="Độ lệch tương đối (%)")
+            value = data[row, column]
+            if np.isfinite(value) and value >= 0.05:
+                ax.text(column, row, f"{value:.2f}%", ha="center", va="center", fontsize=7, color="#1F2933")
+    fig.colorbar(image, ax=ax, label="\u0110\u1ed9 l\u1ec7ch t\u01b0\u01a1ng \u0111\u1ed1i (%)")
     fig.tight_layout()
     fig.savefig(path, dpi=220)
     plt.close(fig)
@@ -347,27 +351,27 @@ def _mean_convergence(histories: list[Path], grid: np.ndarray) -> np.ndarray:
 
 def _plot_representative_convergence(source_paths: list[Path], path: Path) -> None:
     index = _history_index(source_paths)
-    grid = np.arange(0, 20000, 200)
+    grid = np.arange(0, 20001, 500)
     fig, axes = plt.subplots(2, 2, figsize=(11.0, 7.6), sharex=True)
-    colors = {"ALNS": "#767676", "ALNS-Ada": "#007f8b", "ALNS-Q": "#c43b2f"}
+    colors = {"ALNS": "#4C78A8", "ALNS-Ada": "#D97732", "ALNS-Q": "#2A8C6A"}
     for ax, dataset in zip(axes.flat, REPRESENTATIVE_DATASETS):
-        dataset_slug = _slugify(dataset)
+        dataset_slug = _slugify(Path(dataset).with_suffix("").as_posix())
         for policy in POLICIES:
             histories = index.get((policy, dataset_slug), [])
             mean_curve = _mean_convergence(histories, grid)
-            ax.plot(grid, mean_curve, label=POLICY_LABELS[policy], color=colors[policy], linewidth=1.7)
+            ax.plot(grid, mean_curve, label=POLICY_LABELS[policy], color=colors[policy], linewidth=1.8)
         meta = _dataset_metadata(dataset)
-        ax.set_title(f"{meta['size']} điểm - {meta['family_label']} - bộ {meta['instance']:02d}")
+        ax.set_title(f"{meta['size']} \u0111i\u1ec3m - {meta['family_label']} - b\u1ed9 {meta['instance']:02d}")
         ax.grid(alpha=0.25)
         ax.ticklabel_format(style="plain", axis="y")
     for ax in axes[-1, :]:
-        ax.set_xlabel("Số vòng lặp")
+        ax.set_xlabel("S\u1ed1 v\u00f2ng l\u1eb7p")
     for ax in axes[:, 0]:
-        ax.set_ylabel("Chi phí tốt nhất trung bình")
+        ax.set_ylabel("Chi ph\u00ed t\u1ed1t nh\u1ea5t trung b\u00ecnh")
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", ncol=3, frameon=False)
-    fig.suptitle("Hội tụ trên các bộ dữ liệu đại diện của Thực nghiệm 3", y=0.995)
-    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    fig.suptitle("H\u1ed9i t\u1ee5 tr\u00ean c\u00e1c b\u1ed9 d\u1eef li\u1ec7u \u0111\u1ea1i di\u1ec7n c\u1ee7a Th\u1ef1c nghi\u1ec7m 3", y=0.995)
+    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.955), ncol=3, frameon=False)
+    fig.tight_layout(rect=(0, 0, 1, 0.90))
     fig.savefig(path, dpi=220)
     plt.close(fig)
 

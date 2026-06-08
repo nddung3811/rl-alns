@@ -197,7 +197,7 @@ SELECTED_ALNS_ADA_CONFIG = {
 SELECTED_ALNS_Q_CONFIG = {
     "alpha": 0.10,
     "gamma": 0.40,
-    "tau": 1.20,
+    "tau": 0.80,
     "tau_min": 0.50,
     "tau_decay": 0.9995,
     "stagnation_bins": (600, 3000),

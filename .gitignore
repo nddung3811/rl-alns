@@ -30,9 +30,11 @@ results/
 /distance/
 /data_v3/
 
-# Thesis sources are maintained separately from the code repository.
+# Thesis and paper sources are maintained separately from the code repository.
 ĐỒ_ÁN/
+paper/
 scripts/build_thesis_snapshot.py
+REPO_HANDOVER.md
 
 # LaTeX build artifacts
 *.aux
@@ -52,4 +54,3 @@ scripts/build_thesis_snapshot.py
 .idea/
 .DS_Store
 Thumbs.db
-REPO_HANDOVER.md

@@ -19,12 +19,12 @@ VARIANTS = (
     "no_pressure_state",
 )
 LABELS = {
-    "full": "Đầy đủ",
-    "no_q": "Không dùng Q-value",
-    "no_bridge": "Không dùng cầu nối",
-    "no_neighbor": "Không dùng láng giềng",
-    "no_compact_state": "Không dùng trạng thái gọn tuyến",
-    "no_pressure_state": "Không dùng trạng thái áp lực",
+    "full": "\u0110\u1ea7y \u0111\u1ee7",
+    "no_q": "Kh\u00f4ng d\u00f9ng Q-value",
+    "no_bridge": "Kh\u00f4ng d\u00f9ng c\u1ea7u n\u1ed1i",
+    "no_neighbor": "Kh\u00f4ng d\u00f9ng l\u00e1ng gi\u1ec1ng",
+    "no_compact_state": "Kh\u00f4ng d\u00f9ng tr\u1ea1ng th\u00e1i g\u1ecdn tuy\u1ebfn",
+    "no_pressure_state": "Kh\u00f4ng d\u00f9ng tr\u1ea1ng th\u00e1i \u00e1p l\u1ef1c",
 }
 
 
