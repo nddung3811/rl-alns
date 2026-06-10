@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import re
 from pathlib import Path
 
@@ -11,7 +12,8 @@ import numpy as np
 import pandas as pd
 
 
-ROOT = Path("results/paper_experiments/exp3_time_budget")
+DEFAULT_ROOT = Path("results/paper_experiments/exp3_time_budget")
+ROOT = DEFAULT_ROOT
 UNIFIED_RUNS = ROOT / "all_runs.csv"
 LEGACY_ROOT = ROOT / "sequential"
 OUT = Path("results/paper_experiments/summary/exp3_time_budget")
@@ -66,6 +68,14 @@ def slugify(text: str) -> str:
         .replace("-", "_")
         .lower()
     )
+
+
+def configure_paths(root: Path, out: Path | None = None) -> None:
+    global ROOT, UNIFIED_RUNS, LEGACY_ROOT, OUT
+    ROOT = root
+    UNIFIED_RUNS = ROOT / "all_runs.csv"
+    LEGACY_ROOT = ROOT / "sequential"
+    OUT = out or (ROOT / "summary")
 
 
 def load_runs() -> pd.DataFrame:
@@ -198,7 +208,7 @@ def plot_convergence_by_instance(runs: pd.DataFrame) -> pd.DataFrame:
             x_max = 1.0
         grid = np.linspace(0.0, x_max, 121)
 
-        fig, ax = plt.subplots(figsize=(8.5, 4.8))
+        fig, ax = plt.subplots(figsize=(8.8, 5.0))
         for policy in POLICIES.values():
             histories = sorted(index.get((dataset_slug, policy), []))
             sampled = []
@@ -206,23 +216,33 @@ def plot_convergence_by_instance(runs: pd.DataFrame) -> pd.DataFrame:
                 curve = sample_step_history(path, grid)
                 if np.isfinite(curve).any():
                     sampled.append(curve)
-                    ax.plot(grid, curve, color=POLICY_COLORS[policy], alpha=0.16, linewidth=0.8)
             if sampled:
                 values = np.vstack(sampled)
                 mean_curve = np.nanmean(values, axis=0)
+                best_curve = np.nanmin(values, axis=0)
+                color = POLICY_COLORS[policy]
                 ax.plot(
                     grid,
                     mean_curve,
-                    color=POLICY_COLORS[policy],
+                    color=color,
                     linewidth=2.2,
                     label=f"{POLICY_LABELS[policy]} mean",
                 )
-                for x_value, y_value in zip(grid, mean_curve):
+                ax.plot(
+                    grid,
+                    best_curve,
+                    color=color,
+                    linewidth=1.8,
+                    linestyle="--",
+                    label=f"{POLICY_LABELS[policy]} best",
+                )
+                for x_value, mean_value, best_value in zip(grid, mean_curve, best_curve):
                     rows.append({
                         "dataset": dataset,
                         "policy": policy,
                         "time_elapsed_s": x_value,
-                        "mean_best_cost": y_value,
+                        "mean_best_cost": mean_value,
+                        "best_best_cost": best_value,
                         "runs_with_history": len(sampled),
                     })
 
@@ -232,15 +252,25 @@ def plot_convergence_by_instance(runs: pd.DataFrame) -> pd.DataFrame:
             ax.set_ylabel("Best feasible cost")
             ax.ticklabel_format(style="plain", axis="y")
             ax.grid(alpha=0.25)
-            ax.legend(frameon=False, fontsize=8)
+            ax.legend(frameon=False, fontsize=8, ncol=2)
             fig.tight_layout()
             fig.savefig(out_dir / f"{dataset_slug}.png", dpi=180)
+            fig.savefig(out_dir / f"{dataset_slug}.pdf")
         plt.close(fig)
 
     return pd.DataFrame(rows)
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Summarize Experiment 3 time-budget results and plot convergence curves.")
+    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="directory containing all_runs.csv and per-run histories")
+    parser.add_argument("--out", type=Path, help="summary output directory; defaults to <root>/summary")
+    return parser.parse_args()
+
+
 def main() -> None:
+    args = parse_args()
+    configure_paths(args.root, args.out)
     OUT.mkdir(parents=True, exist_ok=True)
     runs = load_runs()
     instance_summary = summarize_instances(runs)

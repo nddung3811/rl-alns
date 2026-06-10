@@ -163,13 +163,13 @@ def regret_insert(solution, dataset, evaluate, removed, **kwargs):
                 if forbid_empty_route_insert and has_non_empty_route and len(route) == 0:
                     continue
                 for pos in range(len(route) + 1):
-                    cost = insertion_cost(
+                    cost = _insertion_cost_from_cache(
                         solution,
                         dataset,
-                        evaluate,
                         node,
                         route_idx,
-                        pos
+                        pos,
+                        route_costs
                     )
                     costs.append(cost)
                     locations.append((route_idx, pos))
@@ -177,13 +177,13 @@ def regret_insert(solution, dataset, evaluate, removed, **kwargs):
             if (not costs) and forbid_empty_route_insert:
                 for route_idx, route in enumerate(solution.routes):
                     for pos in range(len(route) + 1):
-                        cost = insertion_cost(
+                        cost = _insertion_cost_from_cache(
                             solution,
                             dataset,
-                            evaluate,
                             node,
                             route_idx,
-                            pos
+                            pos,
+                            route_costs
                         )
                         costs.append(cost)
                         locations.append((route_idx, pos))

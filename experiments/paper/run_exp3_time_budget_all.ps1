@@ -1,11 +1,12 @@
 ﻿param(
-    [int]$Runs = 10,
+    [int]$Runs = 20,
     [int]$SecondsPerDebris = 5,
     [int]$MaxIterations = 100000000,
     [int]$BaseSeed = 20450806,
     [int]$Workers = 4,
     [switch]$Overwrite,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$SkipSummary
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,6 +31,9 @@ if ($Overwrite) {
 }
 if ($DryRun) {
     $PythonArgs += "--dry-run"
+}
+if ($SkipSummary) {
+    $PythonArgs += "--skip-summary"
 }
 
 python @PythonArgs

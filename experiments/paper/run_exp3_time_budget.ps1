@@ -1,7 +1,7 @@
 ﻿param(
     [ValidateSet("ALNS", "ALNS-Ada", "ALNS-Q")]
     [string]$Algorithm = "ALNS-Q",
-    [int]$Runs = 10,
+    [int]$Runs = 20,
     [int]$SecondsPerDebris = 5,
     [int]$MaxIterations = 100000000,
     [int]$BaseSeed = 20450806,

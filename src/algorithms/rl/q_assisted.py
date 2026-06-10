@@ -26,6 +26,7 @@ ROUTE_DESTROY_NAMES = {"route_removal", "weak_route_removal"}
 @dataclass(frozen=True)
 class QAssistedConfig:
     warmup_fraction: float = 0.10
+    warmup_iterations: int = int(config.ALNS_Q_CONFIG.get("warmup_iterations", 2000))
     alpha: float = float(config.ALNS_Q_SELECTOR_CONFIG["alpha"])
     gamma: float = float(config.ALNS_Q_SELECTOR_CONFIG["gamma"])
     softmax_tau: float = float(config.ALNS_Q_SELECTOR_CONFIG["tau"])
@@ -966,6 +967,13 @@ class QAssistedALNS(BaseALNS):
                 int(config.ALNS_Q_CONFIG.get("iterations", total_iters)),
             )
         schedule_iterations = max(1, int(schedule_iterations))
+        warmup_iterations = max(
+            0,
+            min(
+                int(cfg.warmup_iterations),
+                int(cfg.warmup_fraction * schedule_iterations),
+            ),
+        )
         log_every = max(1, int(getattr(config, "PROGRESS_LOG_EVERY", 500)))
         if os.getenv("MAIN_PRINT_ALNS_Q_CONFIG", "true").strip().lower() not in {
             "0",
@@ -1042,7 +1050,7 @@ class QAssistedALNS(BaseALNS):
                 )
                 if early_probe_sel is not None:
                     sel = early_probe_sel
-                elif policy_iteration < int(cfg.warmup_fraction * schedule_iterations):
+                elif policy_iteration < warmup_iterations:
                     sel = self.selector.random_action(allowed_actions)
                 else:
                     sel = self._select_action(

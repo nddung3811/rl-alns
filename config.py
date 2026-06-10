@@ -201,6 +201,7 @@ SELECTED_ALNS_Q_CONFIG = {
     "tau_min": 0.50,
     "tau_decay": 0.9995,
     "stagnation_bins": (600, 3000),
+    "warmup_iterations": 2000,
     "neighbor_enable_ratio": 0.30,
     "neighbor_early_probe_prob": 0.08,
 }
@@ -245,6 +246,7 @@ ALNS_Q_CONFIG = {
     "iterations": _env_int(20000, "MAIN_ALNS_Q_ITERATIONS", "MAIN_ITERATIONS"),
     "restart_tau": 0.30,
     "stagnation_bins": SELECTED_ALNS_Q_CONFIG["stagnation_bins"],
+    "warmup_iterations": _env_int(SELECTED_ALNS_Q_CONFIG["warmup_iterations"], "MAIN_ALNS_Q_WARMUP_ITERATIONS"),
     "exhausted_window": 500,
     "exhausted_accept_rate": 0.12,
     "topology_blocked_reject_rate": 0.70,
@@ -298,6 +300,7 @@ def _override_alns_q_from_env():
         "MAIN_ALNS_Q_STRATEGIC_ACCEPT_PROB": ("strategic_bridge_accept_prob", float),
         "MAIN_ALNS_Q_BRIDGE_RECOVERY_STEPS": ("bridge_recovery_steps", int),
         "MAIN_ALNS_Q_NO_DROP_REFINE_STEPS": ("no_drop_refine_steps", int),
+        "MAIN_ALNS_Q_WARMUP_ITERATIONS": ("warmup_iterations", int),
     }
     for env_name, (key, caster) in overrides.items():
         raw = os.environ.get(env_name, "").strip()

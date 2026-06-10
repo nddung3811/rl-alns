@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import os
+import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -104,7 +105,7 @@ def solve_task(task: tuple[str, str, int]) -> dict:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runs", type=int, default=10, help="independent seeds per policy-instance pair")
+    parser.add_argument("--runs", type=int, default=20, help="independent seeds per policy-instance pair")
     parser.add_argument("--seconds-per-debris", type=float, default=5.0, help="wall-clock budget multiplier")
     parser.add_argument("--max-iterations", type=int, default=100_000_000, help="safety iteration cap")
     parser.add_argument("--base-seed", type=int, default=20_450_806)
@@ -118,6 +119,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--datasets", help="comma-separated subset for diagnostics")
     parser.add_argument("--overwrite", action="store_true", help="replace the stable all_runs.csv before running")
     parser.add_argument("--dry-run", action="store_true", help="print the protocol without solving instances")
+    parser.add_argument("--skip-summary", action="store_true", help="do not generate summary tables and convergence plots after solving")
     args = parser.parse_args()
     if args.runs <= 0:
         parser.error("--runs must be positive")
@@ -211,7 +213,17 @@ def main() -> None:
                 done_set.add(key)
 
     print(f"\nWrote resumable runs: {all_runs_csv}")
-    print("Summarize with: python scripts/summarize_exp3_time_budget.py")
+    if args.skip_summary:
+        print("Summary generation skipped.")
+    else:
+        summary_cmd = [
+            sys.executable,
+            "scripts/summarize_exp3_time_budget.py",
+            "--root",
+            str(args.output_dir),
+        ]
+        print("Generating summary tables and convergence plots...")
+        subprocess.run(summary_cmd, check=True)
 
 
 if __name__ == "__main__":
