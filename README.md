@@ -12,7 +12,7 @@ budget:
 The repository is structured for reproducible thesis/paper experiments and for
 clear inspection by other researchers or internship reviewers.
 
-[Run a small example](#small-local-smoke-run) · [Experiment protocol](#paper-experiment-protocol)
+[Run a small example](#small-local-smoke-run) · [Experiment protocol](docs/REPRODUCIBILITY.md)
 
 ## Experiment at a glance
 
