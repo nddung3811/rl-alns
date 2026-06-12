@@ -962,10 +962,17 @@ class QAssistedALNS(BaseALNS):
             self.dataset, time_limit_seconds
         )
         if schedule_iterations is None:
-            schedule_iterations = min(
-                total_iters,
-                int(config.ALNS_Q_CONFIG.get("iterations", total_iters)),
-            )
+            configured_schedule = int(config.ALNS_Q_CONFIG.get("schedule_iterations", 20000))
+            if time_limit_seconds is not None:
+                # In time-budgeted runs the iteration cap is intentionally huge.
+                # Use the calibrated schedule horizon for warmup and neighbor activation.
+                schedule_iterations = min(total_iters, configured_schedule)
+            else:
+                schedule_iterations = min(
+                    total_iters,
+                    int(config.ALNS_Q_CONFIG.get("iterations", total_iters)),
+                    configured_schedule,
+                )
         schedule_iterations = max(1, int(schedule_iterations))
         warmup_iterations = max(
             0,
