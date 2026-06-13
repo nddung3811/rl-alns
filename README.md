@@ -96,3 +96,5 @@ Reusing an output directory skips completed `(dataset, algorithm, run_id)` tuple
 ## Scope
 
 This is a research solver with local CPU workflows. No production deployment, deep-RL policy or superiority claim is implied by the example. Historical paper/thesis results must be read with their own instance set and configuration. The supported entry points and reporting rules are documented in [Reproducibility](docs/REPRODUCIBILITY.md).
+
+[Publication scope and checks](docs/PUBLICATION.md)
