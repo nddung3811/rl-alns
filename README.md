@@ -28,6 +28,14 @@ python scripts/run_exp3_time_budget.py --datasets test/10_normal/marine_debris_1
 
 This checks the runner and CSV output. Use the full protocol to compare solution quality.
 
+The following example used `marine_debris_10_normal_01.csv`, one run per policy, a one-second limit and a ten-iteration cap. All three runs reached the iteration cap and produced feasible solutions. The runner assigns a distinct seed to each policy.
+
+| Policy | Final cost |
+| --- | ---: |
+| ALNS | 2552.74 |
+| ALNS-Ada | 2534.47 |
+| ALNS-Q | 2585.18 |
+
 
 ## Highlights
 
