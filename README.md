@@ -98,3 +98,11 @@ Reusing an output directory skips completed `(dataset, algorithm, run_id)` tuple
 This is a research solver with local CPU workflows. No production deployment, deep-RL policy or superiority claim is implied by the example. Historical paper/thesis results must be read with their own instance set and configuration. The supported entry points and reporting rules are documented in [Reproducibility](docs/REPRODUCIBILITY.md).
 
 [Publication scope and checks](docs/PUBLICATION.md)
+
+
+## Lightweight CI
+
+[Offline checks](.github/workflows/offline-ci.yml) run on the standard Ubuntu runner
+only while the repository is public. No deployments, API calls, model/data downloads,
+research training or artifact uploads are part of this job. Dependencies are installed
+before the tests. The workflow has read-only permissions, pinned actions and a timeout.
