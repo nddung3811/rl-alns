@@ -10,7 +10,6 @@ from src.operators.destroy import (
     load_balanced_removal,
     neighbor_graph_removal,
     random_removal,
-    route_pair_tail_removal,
     shaw_removal,
     time_window_conflict_removal,
     weak_route_removal,

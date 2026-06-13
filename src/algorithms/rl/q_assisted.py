@@ -67,13 +67,29 @@ class QLearningActionSelector:
     def load(self, path):
         if not os.path.exists(path):
             return False
-        data = np.load(path)
-        if "Q" in data and data["Q"].shape == self.Q.shape:
-            self.Q = data["Q"].copy()
+        data = np.load(path, allow_pickle=False)
+        if not hasattr(data, "files"):
+            raise ValueError("Q checkpoint must be an NPZ archive")
+        with data:
+            if "Q" not in data or data["Q"].shape != self.Q.shape:
+                return False
+            table = data["Q"]
+            if not np.issubdtype(table.dtype, np.number) or np.iscomplexobj(table) or not np.isfinite(table).all():
+                raise ValueError("Q checkpoint table must contain finite real numbers")
+            tau = self.softmax_tau
             if "tau" in data:
-                self.softmax_tau = max(self.softmax_tau_min, float(np.asarray(data["tau"]).reshape(-1)[0]))
-            return True
-        return False
+                values = np.asarray(data["tau"])
+                if values.size != 1 or not np.issubdtype(values.dtype, np.number) or np.iscomplexobj(values):
+                    raise ValueError("Q checkpoint tau must be one finite positive number")
+                tau = float(values.reshape(-1)[0])
+                if not math.isfinite(tau) or tau <= 0:
+                    raise ValueError("Q checkpoint tau must be one finite positive number")
+                tau = min(self.softmax_tau_max, max(self.softmax_tau_min, tau))
+            # Commit only after every checkpoint field has passed validation.
+            table = np.asarray(table, dtype=float).copy()
+        self.Q = table
+        self.softmax_tau = tau
+        return True
 
     def random_action(self, allowed_action_ids=None):
         candidates = allowed_action_ids if allowed_action_ids else list(range(self.n_actions))
@@ -991,7 +1007,7 @@ class QAssistedALNS(BaseALNS):
             self._print_config_header(total_iters)
 
         self.selector.reset()
-        t0 = time.time()
+        t0 = time.perf_counter()
         solution = self.initial_solution()
         evaluate_solution(solution, self.dataset)
         initial_solution = solution.copy()
@@ -1361,7 +1377,7 @@ class QAssistedALNS(BaseALNS):
 
                 last_history_row = {
                     "iteration": iteration,
-                    "time_elapsed": time.time() - t0,
+                    "time_elapsed": time.perf_counter() - t0,
                     "state": state,
                     "stagnation": stagnation,
                     "consolidation_state": c_bin,
@@ -1511,7 +1527,7 @@ class QAssistedALNS(BaseALNS):
             if stop_requested:
                 break
 
-        exec_time = time.time() - t0
+        exec_time = time.perf_counter() - t0
         self._ensure_final_history(history, last_history_row)
         run_metadata = {
             "time_limit_seconds": time_limit_seconds,
