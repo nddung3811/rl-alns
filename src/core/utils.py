@@ -11,9 +11,10 @@ from src.utils.fitness import route_constraint_report
 from src.utils.result_writer import RESULT_FIELDNAMES
 
 
-def stabilize_seed(*parts) -> int:
+def stabilize_seed(*parts, base_seed: int | None = None) -> int:
     """Generate stable seed from multiple parts."""
-    base_seed = int(os.environ.get("MAIN_BASE_SEED", "20260404"))
+    if base_seed is None:
+        base_seed = int(os.environ.get("MAIN_BASE_SEED", "20260404"))
     text = "|".join(str(part) for part in parts)
     return base_seed + sum((idx + 1) * ord(ch) for idx, ch in enumerate(text))
 

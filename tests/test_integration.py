@@ -32,7 +32,9 @@ def test_exp3_python_runner_orders_instance_then_algorithm_then_seed():
     algorithm_loop = content.index("for algorithm_name in algorithms:", dataset_loop)
     seed_loop = content.index("for run_id in range(1, args.runs + 1):", algorithm_loop)
     assert dataset_loop < algorithm_loop < seed_loop
-    assert "load_done_set(all_runs_csv)" in content
+    assert "load_done_set(" in content
+    assert "base_seed=args.base_seed" in content
+    assert "seconds_per_debris=args.seconds_per_debris" in content
     assert "write_run_row(all_runs_csv, run_data)" in content
 
 

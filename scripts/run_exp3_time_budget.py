@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import os
 import subprocess
 import sys
@@ -60,17 +61,39 @@ def split_csv_arg(raw: str | None, default: tuple[str, ...] | list[str]) -> list
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
-def load_done_set(csv_path: Path) -> set[tuple[str, str, int]]:
+def load_done_set(
+    csv_path: Path,
+    *,
+    base_seed: int | None = None,
+    seconds_per_debris: float | None = None,
+) -> set[tuple[str, str, int]]:
     """Load completed dataset-policy-seed tuples from an existing result CSV."""
     if not csv_path.exists():
         return set()
+    from src.core.utils import stabilize_seed
+
     done: set[tuple[str, str, int]] = set()
     with csv_path.open("r", newline="", encoding="utf-8") as csvfile:
-        for row in csv.DictReader(csvfile):
+        for line_number, row in enumerate(csv.DictReader(csvfile), start=2):
             try:
-                done.add((row["dataset"], row["algorithm"], int(row["run_id"])))
+                key = (row["dataset"], row["algorithm"], int(row["run_id"]))
+                if base_seed is not None:
+                    expected_seed = stabilize_seed(*key, base_seed=base_seed)
+                    if int(row["run_seed"]) != expected_seed:
+                        raise ValueError("run_seed differs from the requested protocol")
+                if seconds_per_debris is not None:
+                    expected_budget = seconds_per_debris * int(row["n_debris"])
+                    actual_budget = float(row["time_limit_seconds"])
+                    if not math.isfinite(actual_budget) or not math.isclose(
+                        actual_budget, expected_budget, rel_tol=1e-9, abs_tol=5e-5
+                    ):
+                        raise ValueError("time budget differs from the requested protocol")
             except (KeyError, TypeError, ValueError):
-                continue
+                raise ValueError(
+                    f"Cannot resume {csv_path}: incompatible or incomplete row {line_number}. "
+                    "Use a separate --output-dir or --overwrite for a new protocol."
+                ) from None
+            done.add(key)
     return done
 
 
@@ -124,8 +147,8 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.runs <= 0:
         parser.error("--runs must be positive")
-    if args.seconds_per_debris <= 0:
-        parser.error("--seconds-per-debris must be positive")
+    if not math.isfinite(args.seconds_per_debris) or args.seconds_per_debris <= 0:
+        parser.error("--seconds-per-debris must be positive and finite")
     if args.max_iterations <= 0:
         parser.error("--max-iterations must be positive")
     if args.workers <= 0:
@@ -159,7 +182,11 @@ def main() -> None:
     all_runs_csv = args.output_dir / "all_runs.csv"
     if args.overwrite or not all_runs_csv.exists():
         initialize_csv_file(all_runs_csv)
-    done_set = set() if args.overwrite else load_done_set(all_runs_csv)
+    done_set = set() if args.overwrite else load_done_set(
+        all_runs_csv,
+        base_seed=args.base_seed,
+        seconds_per_debris=args.seconds_per_debris,
+    )
     target_keys = {
         (dataset_name, algorithm_name, run_id)
         for dataset_name in datasets
