@@ -81,6 +81,13 @@ Set a stable output directory with `MAIN_RUN_DIR` or the PowerShell runner
 `-RunName` argument. When rerun, completed `(dataset, algorithm, run_id)` tuples
 already present in `all_runs.csv` are skipped.
 
+The runner checks saved seeds and time budgets against the requested protocol
+before skipping any work. Incompatible or incomplete rows stop the resume so
+results from different experiments cannot silently be combined. Use a separate
+output directory for a changed protocol. The resume check does not establish
+that source code, dataset contents or the iteration cap stayed identical, so
+retain the Git revision and benchmark version alongside each experiment.
+
 Example:
 
 ```powershell
