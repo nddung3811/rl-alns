@@ -69,7 +69,7 @@ class ALNS_ada(BaseALNS):
         )
         log_every = max(1, int(getattr(config, "PROGRESS_LOG_EVERY", 500)))
 
-        t0 = time.time()
+        t0 = time.perf_counter()
         solution = self.initial_solution()
         initial_solution = solution.copy()
         initial_cost = solution.cost
@@ -180,7 +180,7 @@ class ALNS_ada(BaseALNS):
 
             last_history_row = {
                 "iteration": iteration,
-                "time_elapsed": time.time() - t0,
+                "time_elapsed": time.perf_counter() - t0,
                 "cost": candidate_cost if candidate_is_feasible else float("inf"),
                 "best_cost": best_feasible_cost,
                 "old_cost": old_cost,
@@ -248,7 +248,7 @@ class ALNS_ada(BaseALNS):
                     f"feasible={current_feasible} | used={used_vessels}"
                 )
 
-        exec_time = time.time() - t0
+        exec_time = time.perf_counter() - t0
         self._ensure_final_history(cost_history, last_history_row)
         run_metadata = {
             "time_limit_seconds": time_limit_seconds,

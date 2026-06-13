@@ -10,6 +10,14 @@ venv/
 
 # Environment files
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+secrets*.json
 .pytest_cache/
 
 # Data and generated files

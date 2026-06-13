@@ -35,11 +35,15 @@ class BaseALNS(ABC):
         """Resolve an optional wall-clock limit while preserving legacy runs."""
         if explicit is not None:
             value = float(explicit)
+            if not math.isfinite(value):
+                raise ValueError("Time limit must be finite")
             return value if value > 0 else None
 
         fixed_limit = os.getenv("MAIN_TIME_LIMIT_SECONDS", "").strip()
         if fixed_limit:
             value = float(fixed_limit)
+            if not math.isfinite(value):
+                raise ValueError("Time limit must be finite")
             return value if value > 0 else None
 
         per_debris_limit = os.getenv(
@@ -49,15 +53,20 @@ class BaseALNS(ABC):
             return None
 
         value = float(per_debris_limit)
+        if not math.isfinite(value):
+            raise ValueError("Per-debris time limit must be finite")
         if value <= 0:
             return None
-        return value * len(getattr(dataset, "debris_indices", []))
+        limit = value * len(getattr(dataset, "debris_indices", []))
+        if not math.isfinite(limit):
+            raise ValueError("Resolved time limit must be finite")
+        return limit
 
     @staticmethod
     def time_limit_reached(start_time: float, time_limit_seconds: float | None) -> bool:
         return (
             time_limit_seconds is not None
-            and time.time() - start_time >= time_limit_seconds
+            and time.perf_counter() - start_time >= time_limit_seconds
         )
 
     @staticmethod

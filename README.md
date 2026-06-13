@@ -1,250 +1,98 @@
 # RL-ALNS for Marine Debris Collection
 
-Research code for a marine-debris collection routing problem using Adaptive Large
-Neighborhood Search (ALNS). The project compares three operator-selection policies
-under a shared benchmark, objective function, feasibility model, and experiment
-budget:
+**Tabular Q-learning-assisted large neighborhood search for constrained vessel routing.**
 
-- `ALNS`: uniform random destroy--repair operator selection.
-- `ALNS-Ada`: adaptive roulette selection using historical operator scores.
-- `ALNS-Q`: state-aware Q-learning-assisted operator selection.
+Research implementation of three ALNS variants with a shared synthetic benchmark, route-cost model and feasibility checks. The goal is to study search behavior under controlled experiment budgets.
 
-The repository is structured for reproducible thesis/paper experiments and for
-clear inspection by other researchers or internship reviewers.
+[Quick start](#quick-start) · [Method and architecture](#method-and-architecture) · [Reproducibility](docs/REPRODUCIBILITY.md) · [Paper runners](experiments/paper/README.md)
 
-[Run a small example](#small-local-smoke-run) · [Experiment protocol](docs/REPRODUCIBILITY.md)
+## What is implemented
 
-## Experiment at a glance
+| Variant | Operator-selection strategy |
+| --- | --- |
+| `ALNS` | Uniform random selection from the curated destroy–repair pool |
+| `ALNS-Ada` | Adaptive roulette weights from historical operator scores |
+| `ALNS-Q` | Online tabular Q-values with state-aware gating and search heuristics |
 
-The solver compares three ways of choosing a destroy–repair pair inside the same routing search. The benchmark uses synthetic instances with vessel capacity, fuel and time-window constraints. The time-budget runner defaults to five seconds per debris point for each independent run.
+All variants evaluate vessel capacity, time windows and fuel feasibility using the same route evaluator. Costs include fuel, labor, used-vessel fixed costs and constraint penalties. The cost settings are synthetic and implementation-specific.
 
-Use the [paper experiment protocol](#paper-experiment-protocol) for the protocol and reporting rules. Compare policies by cost or relative gap on the same instance. The archived thesis snapshots and the current runner cover different instance sets, so report each result with the configuration that produced it.
+## Quick start
 
-### Small, local smoke run
-
-```bash
-python scripts/run_exp3_time_budget.py --datasets test/10_normal/marine_debris_10_normal_01.csv --algorithms ALNS,ALNS-Ada,ALNS-Q --runs 1 --workers 1 --seconds-per-debris 0.1 --max-iterations 10 --skip-summary --output-dir results/portfolio_smoke
-```
-
-This checks the runner and CSV output. Use the full protocol to compare solution quality.
-
-The following example used `marine_debris_10_normal_01.csv`, one run per policy, a one-second limit and a ten-iteration cap. All three runs reached the iteration cap and produced feasible solutions. The runner assigns a distinct seed to each policy.
-
-| Policy | Final cost |
-| --- | ---: |
-| ALNS | 2552.74 |
-| ALNS-Ada | 2534.47 |
-| ALNS-Q | 2585.18 |
-
-
-## Highlights
-
-- Implements a complete ALNS framework for capacitated, time-windowed marine
-  debris collection with fuel, labor, rental, and penalty components.
-- Provides reusable destroy and repair operators, including spatial, temporal,
-  route-structure, and regret-based neighborhoods.
-- Includes deterministic synthetic benchmark generation and fixed experiment
-  protocols.
-- Supports resumable multi-seed experiment runs via stable CSV outputs.
-- Contains regression tests for core evaluation, ALNS variants, and the
-  time-budgeted experiment workflow.
-
-## Repository Layout
-
-```text
-.
-+-- main.py                         # Main experiment runner
-+-- config.py                       # Dataset, fleet, cost, and algorithm settings
-+-- benchmark_marine_debris/         # Published synthetic benchmark data
-+-- experiments/paper/               # Reproducible paper/thesis experiment scripts
-+-- scripts/                         # Benchmark generation and result summaries
-+-- src/
-|   +-- algorithms/                  # ALNS, adaptive ALNS, and RL-assisted ALNS
-|   +-- core/                        # Experiment utilities and run metadata
-|   +-- operators/                   # Destroy, repair, and scale operators
-|   +-- utils/                       # Data loading, fitness, initialization, output
-+-- tests/                           # Regression and integration tests
-```
-
-Generated outputs are written under `results/` and are ignored by Git.
-
-## Environment
-
-Requirements:
-
-- Python 3.10+
-- PowerShell for the provided Windows experiment scripts
-
-Set up a local environment:
+Validated with **Python 3.12**. Create and activate a virtual environment, then install the tested environment and run the suite:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-```
-
-Run the test suite:
-
-```powershell
+python -m pip install -r requirements-lock.txt
 python -m pytest tests -q
 ```
 
-Run a quick smoke validation:
+On macOS/Linux, activate with `source .venv/bin/activate`. `requirements.txt` records the supported dependency ranges; `requirements-lock.txt` records the environment used for this review.
 
-```powershell
-python tests\quick_validation.py
-```
-
-## Quick Start
-
-Run the default comparison on the validation/test instances:
-
-```powershell
-python main.py
-```
-
-Run a one-iteration smoke experiment:
-
-```powershell
-$env:MAIN_DATASETS='train/50_clustered_outliers/marine_debris_50_clustered_outliers_04.csv'
-$env:MAIN_ALGORITHMS='ALNS'
-$env:MAIN_NUM_RUNS='1'
-$env:MAIN_ALNS_ITERATIONS='1'
-python main.py
-```
-
-By default, `main.py` evaluates `ALNS`, `ALNS-Ada`, and `ALNS-Q`.
-
-## Benchmark and Data Protocol
-
-The reported protocol uses:
-
-- `benchmark_marine_debris/datasets/`
-- `benchmark_marine_debris/distance/`
-
-The experiment scripts set these paths automatically, so `config.py` does not
-need to be edited before each run.
-
-Default split for `50_clustered_outliers`:
-
-- Calibration: `04-10` under `train/`
-- Validation: `03`
-- Test: `01-02`
-
-Each dataset CSV must have a matching distance matrix named:
-
-```text
-distance_matrix_<dataset_key>.npy
-```
-
-To regenerate the benchmark with fixed seeds:
-
-```powershell
-python scripts\generate_benchmark.py
-```
-
-## Main Configuration Knobs
-
-Important environment variables:
-
-- `MAIN_DATASETS`: comma-separated dataset list.
-- `MAIN_ALGORITHMS`: selected policies from `ALNS`, `ALNS-Ada`, `ALNS-Q`.
-- `MAIN_NUM_RUNS`: independent runs per policy-instance pair.
-- `MAIN_WORKERS`: number of independent worker processes.
-- `MAIN_RUN_DIR`: fixed output directory for resumable runs.
-- `MAIN_ITERATIONS`, `MAIN_ALNS_ITERATIONS`, `MAIN_ALNS_ADA_ITERATIONS`,
-  `MAIN_ALNS_Q_ITERATIONS`: fixed iteration budgets.
-- `MAIN_ALNS_Q_ALPHA`, `MAIN_ALNS_Q_GAMMA`, `MAIN_ALNS_Q_TAU`: Q-selector
-  hyperparameters.
-- `MAIN_TIME_LIMIT_PER_DEBRIS_SECONDS`: wall-clock budget per debris location;
-  the main Experiment 3 protocol uses `5`.
-
-After parameter tuning, update only these selected-parameter blocks in
-`config.py`:
-
-- `SELECTED_ALNS_COMMON_CONFIG`
-- `SELECTED_ALNS_ADA_CONFIG`
-- `SELECTED_ALNS_Q_CONFIG`
-
-The paper runners read these blocks directly.
-
-## Paper Experiment Protocol
-
-The paper workflow compares operator-selection policies while holding the
-dataset, objective, feasibility model, operator pool, and run budget fixed.
-
-Parameter tuning:
-
-```powershell
-.\experiments\paper\run_exp1_common_tuning.ps1
-.\experiments\paper\run_exp1_ada_rho_tuning.ps1
-.\experiments\paper\run_exp1_q_tuning.ps1
-```
-
-Main time-budgeted evaluation:
-
-```powershell
-.\experiments\paper\run_exp3_time_budget_all.ps1
-python scripts\summarize_exp3_time_budget.py
-```
-
-Linux entry point for the same time-budgeted runner:
+Run a small local example with a one-second per-policy budget and a ten-iteration safety cap:
 
 ```bash
-python -u scripts/run_exp3_time_budget.py
+python scripts/run_exp3_time_budget.py --datasets test/10_normal/marine_debris_10_normal_01.csv --algorithms ALNS,ALNS-Ada,ALNS-Q --runs 1 --workers 1 --seconds-per-debris 0.1 --max-iterations 10 --skip-summary --output-dir results/demo_smoke
 ```
 
-Ablation and operator-behavior analyses:
+No external API, credentials or source-data download is needed. This is an integration smoke run, not evidence of one policy outperforming another.
 
-```powershell
-.\experiments\paper\run_exp4_ablation.ps1 -Variant full
-python scripts\summarize_exp4_ablation.py
-python scripts\summarize_exp4_operator_behavior.py
+| Policy | Feasible | Objective cost in the smoke run |
+| --- | --- | ---: |
+| ALNS | Yes | 2552.74 |
+| ALNS-Ada | Yes | 2534.47 |
+| ALNS-Q | Yes | 2585.18 |
+
+Each policy has its own deterministic seed. All three reached the ten-iteration cap. Time limits are checked between iterations using a monotonic clock, so initialization or one long iteration can exceed a very small budget.
+
+## Method and architecture
+
+```mermaid
+flowchart LR
+    A[Synthetic CSV and distance matrix] --> B[Validated MarineDataset]
+    B --> C[Shared route evaluation and operators]
+    C --> D[Random ALNS]
+    C --> E[Adaptive ALNS]
+    C --> F[Q-assisted ALNS]
+    D --> G[Run logs and feasibility reports]
+    E --> G
+    F --> G
 ```
 
-See `experiments/paper/README.md` for the full
-protocol.
+The Q-assisted variant uses **27 discrete states** from stagnation, route compactness and constraint pressure, and **21 curated destroy–repair pairs**. It learns within each search run; the Q-table is reset for a new solve. The `train/` benchmark split is for parameter calibration, not offline pretraining of a transferable RL policy.
 
-## Outputs
+ALNS-Q also includes action biases, gates and other search mechanisms. Comparing the three variants does not isolate the effect of Q-values alone; the paper runners include matched ablations for mechanism analysis.
 
-Each run creates a directory under `results/comparative_runs/` or
-`results/paper_experiments/`.
+| Path | Responsibility |
+| --- | --- |
+| `src/algorithms/` | Shared ALNS base and random, adaptive and Q-assisted solvers |
+| `src/operators/` | Destroy/repair neighborhoods and scale policies |
+| `src/utils/` | Dataset validation, initialization, fitness and result writing |
+| `src/core/` | Run identities, logging and experiment utilities |
+| `main.py`, `config.py` | Batch orchestration and selected experiment settings |
+| `scripts/`, `experiments/paper/` | Bounded runs, summaries, calibration and ablations |
+| `tests/` | Routing, feasibility, input, checkpoint, timing and resume regression tests |
 
-Common output files:
+## Benchmark and experiment protocol
 
-- `all_runs.csv`: one row per completed run.
-- `comparison_summary.csv`: per-dataset policy summary.
-- `cost_history.csv`: sparse convergence trace when
-  `MAIN_WRITE_HISTORY=true`.
-- `operator_stats.csv`: aggregated operator/state/phase/mode statistics when
-  `MAIN_WRITE_OPERATOR_STATS=true`.
+The repository includes **180 generated instances**: six sizes (10–200 debris points), three spatial families and ten instances per size/family. Each CSV has its matching numeric distance matrix.
 
-Use `operator_stats.csv`, not sparse `cost_history.csv`, for operator-selection
-frequency analysis.
+| Split | Instance IDs per size/family | Count | Purpose |
+| --- | --- | ---: | --- |
+| `train/` | 04–10 | 126 | Parameter calibration |
+| `val/` | 03 | 18 | Validation and configuration selection |
+| `test/` | 01–02 | 36 | Final experiment reporting |
 
-## Reproducibility Notes
+[Benchmark provenance](benchmark_marine_debris/README.md) · [Full reproduction protocol](docs/REPRODUCIBILITY.md)
 
-- Stable run seeds are generated from dataset, policy, run id, and
-  `MAIN_BASE_SEED`.
-- Resumable runs skip completed `(dataset, algorithm, run_id)` tuples already
-  present in `all_runs.csv`.
-- Absolute costs should be compared within the same instance only; use relative
-  gaps or ranks for cross-instance summaries.
-- Very small smoke-test budgets may produce infeasible solutions; this is
-  expected and only validates integration.
+Use the same instance, cost parameters, operator pool and budget when comparing policies. Report multiple independent runs; compare relative gaps/ranks across different instances. A smoke run or a best-observed solution is not an optimality certificate.
 
-## For Reviewers
+## Outputs and resume
 
-This repository is intended to demonstrate:
+Generated runs stay under ignored `results/`. `all_runs.csv` records completed runs; `cost_history.csv` is a sparse convergence trace; `operator_stats.csv` is the source for selection-frequency analysis.
 
-- algorithm engineering for metaheuristics and reinforcement learning;
-- reproducible experimental design;
-- clean result logging and resumable experiment execution;
-- regression testing around research code.
-$env:MAIN_DATASETS='test/10_normal/marine_debris_10_normal_01.csv'
-$env:MAIN_ALGORITHMS='ALNS,ALNS-Ada,ALNS-Q'
-$env:MAIN_NUM_RUNS='1'
-$env:MAIN_ITERATIONS='5'
-$env:MAIN_RESULTS_ROOT='results/demo_smoke'
+Reusing an output directory skips completed `(dataset, algorithm, run_id)` tuples after checking seeds and time budgets. It does **not** restore an interrupted search iteration or certify unchanged source/data/configuration. Keep the same Git revision, inputs and settings when resuming; use a new output directory for protocol changes. See [the resume contract](docs/REPRODUCIBILITY.md#5-resuming-interrupted-jobs).
 
-python main.py
+## Scope
+
+This is a research solver with local CPU workflows. No production deployment, deep-RL policy or superiority claim is implied by the example. Historical paper/thesis results must be read with their own instance set and configuration. The supported entry points and reporting rules are documented in [Reproducibility](docs/REPRODUCIBILITY.md).

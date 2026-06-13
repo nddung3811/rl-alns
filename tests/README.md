@@ -6,7 +6,10 @@ The test suite covers the current thesis implementation:
 - baseline `ALNS`;
 - adaptive `ALNS-Ada`;
 - Q-learning-assisted `ALNS-Q`;
-- the sequential Experiment-3 PowerShell workflow.
+- the sequential Experiment-3 PowerShell workflow and completed-run resume;
+- malformed CSV/matrix inputs and valid directed distances;
+- atomic Q-checkpoint validation and legacy integer checkpoints;
+- finite time budgets and monotonic deadline checks.
 
 Run all tests:
 
