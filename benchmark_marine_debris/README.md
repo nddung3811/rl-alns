@@ -13,3 +13,17 @@ $env:MAIN_DISTANCE_MATRIX_FILE='benchmark_marine_debris/distance'
 ```
 
 The benchmark keeps the original CSV schema but adds `manifest.csv` and `manifest_summary.csv` for paper reporting.
+
+## Provenance
+
+All 180 instances are generated synthetic data, not customer or vessel telemetry.
+The generator uses seed `20260525`, public example depot coordinates and a
+synthetic offshore sector. There are six sizes (10, 20, 30, 50, 100, 200), three
+families (`normal`, `heterogeneous`, `clustered_outliers`), and ten instances per
+size/family: 126 calibration, 18 validation and 36 test instances.
+
+During the publication review, all 180 CSVs were reproduced byte for byte from
+the generator. All matching numeric distance matrices agreed within
+`rtol=1e-12, atol=1e-10`. Regenerate into `results/regenerated_benchmark` using
+`--root` rather than overwriting the canonical benchmark. These synthetic data
+do not establish real-world routing performance.
