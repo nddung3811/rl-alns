@@ -55,16 +55,44 @@ class MarineDataset:
         df.columns = df.columns.str.strip()
         self.df = df
 
-        lat_col = next(c for c in df.columns if "latitude" in c.lower())
-        lon_col = next(c for c in df.columns if "longitude" in c.lower())
+        def find_column(*names):
+            for column in df.columns:
+                if any(name in column.lower() for name in names):
+                    return column
+            raise ValueError(f"Missing required dataset column: {' or '.join(names)}")
+
+        lat_col = find_column("latitude")
+        lon_col = find_column("longitude")
         self.latitudes = df[lat_col].values
         self.longitudes = df[lon_col].values
         self.coords = list(zip(self.latitudes, self.longitudes))
 
-        w_col = next(c for c in df.columns if "weight" in c.lower())
-        s_col = next(c for c in df.columns if "collection_time" in c.lower() or "service" in c.lower())
+        w_col = find_column("weight")
+        s_col = find_column("collection_time", "service")
         self.weights = df[w_col].values
         self.service_times = df[s_col].values
+
+        if len(df) < 2:
+            raise ValueError("Dataset must contain a depot and at least one debris point")
+        for name, values in (
+            ("latitude", self.latitudes), ("longitude", self.longitudes),
+            ("weight", self.weights), ("service time", self.service_times),
+        ):
+            try:
+                numeric = np.asarray(values, dtype=float)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Dataset {name} must be numeric") from exc
+            if not np.isfinite(numeric).all():
+                raise ValueError(f"Dataset {name} must be finite")
+        self.latitudes = np.asarray(self.latitudes, dtype=float)
+        self.longitudes = np.asarray(self.longitudes, dtype=float)
+        self.weights = np.asarray(self.weights, dtype=float)
+        self.service_times = np.asarray(self.service_times, dtype=float)
+        if (np.abs(self.latitudes) > 90).any() or (np.abs(self.longitudes) > 180).any():
+            raise ValueError("Dataset coordinates are outside latitude/longitude bounds")
+        if (self.weights < 0).any() or (self.service_times < 0).any():
+            raise ValueError("Dataset weights and service times must be nonnegative")
+        self.coords = list(zip(self.latitudes, self.longitudes))
 
         if "time_windows" in df.columns:
             def parse_tw(x):
@@ -78,6 +106,8 @@ class MarineDataset:
                 except Exception as exc:
                     raise ValueError(f"Invalid time window value: {x}") from exc
 
+                if not np.isfinite([a, b]).all():
+                    raise ValueError("Time window endpoints must be finite")
                 if b < a:
                     raise ValueError(f"Time window end before start: {x}")
 
@@ -93,11 +123,17 @@ class MarineDataset:
         # --------------------------------------------------
         # 4. Load distance matrix
         # --------------------------------------------------
-        self.dist_mat = np.load(dist_path)
+        self.dist_mat = np.load(dist_path, allow_pickle=False)
         self.n_points = len(df)
 
         if self.dist_mat.shape != (self.n_points, self.n_points):
             raise ValueError("Distance matrix size mismatch")
+        if not np.issubdtype(self.dist_mat.dtype, np.number) or np.iscomplexobj(self.dist_mat):
+            raise ValueError("Distance matrix must contain real numeric distances")
+        if not np.isfinite(self.dist_mat).all() or (self.dist_mat < 0).any():
+            raise ValueError("Distance matrix must be finite and nonnegative")
+        if not np.allclose(np.diag(self.dist_mat), 0.0, atol=1e-9, rtol=0):
+            raise ValueError("Distance matrix diagonal must be zero")
 
         # --------------------------------------------------
         # 5. Depot & debris indices (CỰC KỲ QUAN TRỌNG)
